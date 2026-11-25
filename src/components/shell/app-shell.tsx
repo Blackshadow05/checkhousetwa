@@ -15,6 +15,7 @@ import { RevisionFormScreen, type RevisionExitGuard } from "@/components/screens
 import { RevisionShareSheet } from "@/components/screens/revision-share-sheet";
 import { RevisionesScreen } from "@/components/screens/revisiones-screen";
 import { SyncScreen } from "@/components/screens/sync-screen";
+import { EventosScreen } from "@/components/screens/eventos-screen";
 import { OtrosScreen } from "@/components/screens/otros-screen";
 import {
   RevisionesProvider,
@@ -186,7 +187,29 @@ function AppShellFrame({
     return () => cancelAnimationFrame(frame);
   }, [formVisible, navigation.screen]);
   const screens = {
-    otros: <OtrosScreen active={navigation.screen === "otros"} session={session} />,
+    otros: (
+      <OtrosScreen
+        active={navigation.screen === "otros"}
+        session={session}
+        onOpenEventos={() => guardedNavigation.navigate("eventos")}
+      />
+    ),
+    eventos: (
+      <EventosScreen
+        key={session.id}
+        userId={session.id}
+        active={navigation.screen === "eventos"}
+        onOpenAgregarEvento={() => {
+          guardedNavigation.navigate("otros");
+          window.history.pushState(
+            { screen: "otros", otrosFrom: "/otros" },
+            "",
+            "/agregar-evento",
+          );
+          window.dispatchEvent(new Event("casitas:navigate"));
+        }}
+      />
+    ),
     inicio: (
       <InicioScreen account={account} menus={menusInicio} menusError={menusError} />
     ),

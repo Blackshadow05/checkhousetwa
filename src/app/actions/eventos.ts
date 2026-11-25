@@ -1,0 +1,255 @@
+"use server";
+
+import { createPrivateSession } from "@/lib/auth/session";
+import {
+  actualizarDatosInvitado,
+  actualizarIngresoInvitado,
+  getEventosResumen,
+  getInvitadosPorEvento,
+  insertarInvitadoIndividual,
+  insertarInvitadosEvento,
+} from "@/lib/db/eventos-invitados";
+import {
+  EVENTO_NOMBRE_MAX,
+  EVENTOS_SCAN_MAX_INVITADOS,
+  fechaEventoValida,
+  fechaIngresoActualCR,
+  horaIngresoActualCR,
+  INVITADO_ID_MAX,
+  INVITADO_NOMBRE_MAX,
+  limpiarOpcional,
+  limpiarPlaca,
+  limpiarTexto,
+  normalizarIngresoPor,
+  type EventoResumen,
+} from "@/lib/eventos-invitados";
+import type { EventoInvitadoInsert, EventoInvitadoRow } from "@/types/database";
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function fetchCanalEventos(): Promise<string | null> {
+  try {
+    const session = await createPrivateSession();
+    if (!session) return null;
+    const { data, error } = await session.client.rpc("topic_eventos_invitados");
+    return error || typeof data !== "string" ? null : data;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchEventosResumen(): Promise<{
+  eventos: EventoResumen[];
+  error: string | null;
+}> {
+  try {
+    const session = await createPrivateSession();
+    if (!session) return { eventos: [], error: "Inicia sesión para ver los eventos." };
+    const eventos = await getEventosResumen(session.client);
+    return { eventos, error: null };
+  } catch {
+    return {
+      eventos: [],
+      error: "No pudimos cargar los eventos. Conservamos los últimos datos guardados.",
+    };
+  }
+}
+
+export async function fetchInvitadosEvento(
+  nombreEvento: unknown,
+  fechaEvento: unknown,
+): Promise<{ invitados: EventoInvitadoRow[]; error: string | null }> {
+  try {
+    const session = await createPrivateSession();
+    if (!session) {
+      return { invitados: [], error: "Inicia sesión para consultar los invitados." };
+    }
+    const nombre = limpiarTexto(nombreEvento, EVENTO_NOMBRE_MAX);
+    if (!nombre || !fechaEventoValida(fechaEvento)) {
+      return { invitados: [], error: "Selecciona un evento válido." };
+    }
+    const invitados = await getInvitadosPorEvento(session.client, nombre, fechaEvento);
+    return { invitados, error: null };
+  } catch {
+    return {
+      invitados: [],
+      error: "No pudimos actualizar la lista de invitados.",
+    };
+  }
+}
+
+export async function guardarInvitadosEvento(input: {
+  nombre_evento: unknown;
+  fecha_evento: unknown;
+  invitados: unknown;
+}): Promise<{ guardados: number; error: null } | { error: string }> {
+  try {
+    const session = await createPrivateSession();
+    if (!session) return { error: "Inicia sesión para guardar el evento." };
+    const nombreEvento = limpiarTexto(input.nombre_evento, EVENTO_NOMBRE_MAX);
+    if (!nombreEvento) return { error: "Escribe el nombre del evento." };
+    if (!fechaEventoValida(input.fecha_evento)) {
+      return { error: "Elige una fecha válida para el evento." };
+    }
+    const lista = Array.isArray(input.invitados) ? input.invitados : [];
+    const filas: EventoInvitadoInsert[] = [];
+    for (const item of lista) {
+      if (filas.length >= EVENTOS_SCAN_MAX_INVITADOS) break;
+      if (!item || typeof item !== "object") continue;
+      const record = item as {
+        nombre_invitado?: unknown;
+        id_invitado?: unknown;
+        placa?: unknown;
+      };
+      const nombreInvitado = limpiarTexto(record.nombre_invitado, INVITADO_NOMBRE_MAX);
+      if (!nombreInvitado) continue;
+      filas.push({
+        nombre_invitado: nombreInvitado,
+        id_invitado: limpiarOpcional(record.id_invitado, INVITADO_ID_MAX),
+        placa: limpiarPlaca(record.placa),
+        nombre_evento: nombreEvento,
+        fecha_evento: input.fecha_evento,
+      });
+    }
+    if (!filas.length) {
+      return { error: "Agrega al menos un invitado con nombre antes de subir." };
+    }
+    const guardados = await insertarInvitadosEvento(session.client, filas);
+    return { guardados, error: null };
+  } catch {
+    return { error: "No se pudo subir la lista de invitados. Inténtalo de nuevo." };
+  }
+}
+
+export async function toggleIngresoInvitado(input: {
+  id: unknown;
+  asistio: unknown;
+  ingreso_por: unknown;
+  placa?: unknown;
+}): Promise<{ invitado: EventoInvitadoRow; error: null } | { error: string }> {
+  try {
+    const session = await createPrivateSession();
+    if (!session) return { error: "Inicia sesión para registrar el ingreso." };
+    if (typeof input.id !== "string" || !UUID_REGEX.test(input.id)) {
+      return { error: "Invitado no válido." };
+    }
+    const asistio = input.asistio === true;
+    const ingresoPor = normalizarIngresoPor(input.ingreso_por);
+    if (asistio && !ingresoPor) {
+      return { error: "Selecciona Puesto 1 o Puesto 2 antes de marcar asistencia." };
+    }
+
+    const cambios: {
+      fecha_ingreso: string | null;
+      hora_ingreso: string | null;
+      ingreso_por: string | null;
+      placa?: string | null;
+    } = asistio
+      ? {
+          fecha_ingreso: fechaIngresoActualCR(),
+          hora_ingreso: horaIngresoActualCR(),
+          ingreso_por: ingresoPor,
+        }
+      : {
+          fecha_ingreso: null,
+          hora_ingreso: null,
+          ingreso_por: null,
+        };
+
+    if (input.placa !== undefined) {
+      cambios.placa = limpiarPlaca(input.placa);
+    }
+
+    const invitado = await actualizarIngresoInvitado(session.client, input.id, cambios);
+    return { invitado, error: null };
+  } catch {
+    return { error: "No se pudo guardar el cambio. Revisa tu conexión e inténtalo de nuevo." };
+  }
+}
+
+export async function editarInvitadoEvento(input: {
+  id: unknown;
+  nombre_invitado?: unknown;
+  id_invitado?: unknown;
+  placa?: unknown;
+  ingreso_por?: unknown;
+}): Promise<{ invitado: EventoInvitadoRow; error: null } | { error: string }> {
+  try {
+    const session = await createPrivateSession();
+    if (!session) return { error: "Inicia sesión para editar el invitado." };
+    if (typeof input.id !== "string" || !UUID_REGEX.test(input.id)) {
+      return { error: "Invitado no válido." };
+    }
+    const cambios: {
+      nombre_invitado?: string;
+      id_invitado?: string | null;
+      placa?: string | null;
+      ingreso_por?: string | null;
+    } = {};
+
+    if (input.nombre_invitado !== undefined) {
+      const nombre = limpiarTexto(input.nombre_invitado, INVITADO_NOMBRE_MAX);
+      if (!nombre) return { error: "El nombre del invitado no puede quedar vacío." };
+      cambios.nombre_invitado = nombre;
+    }
+    if (input.id_invitado !== undefined) {
+      cambios.id_invitado = limpiarOpcional(input.id_invitado, INVITADO_ID_MAX);
+    }
+    if (input.placa !== undefined) {
+      cambios.placa = limpiarPlaca(input.placa);
+    }
+    if (input.ingreso_por !== undefined) {
+      const ingresoPor = normalizarIngresoPor(input.ingreso_por);
+      if (!ingresoPor) return { error: "Selecciona Puesto 1 o Puesto 2." };
+      cambios.ingreso_por = ingresoPor;
+    }
+
+    const invitado = await actualizarDatosInvitado(session.client, input.id, cambios);
+    return { invitado, error: null };
+  } catch {
+    return { error: "No se pudieron guardar los cambios del invitado." };
+  }
+}
+
+export async function agregarInvitadoAlEvento(input: {
+  nombre_evento: unknown;
+  fecha_evento: unknown;
+  nombre_invitado: unknown;
+  id_invitado?: unknown;
+  placa?: unknown;
+  marcar_ingreso?: unknown;
+  ingreso_por?: unknown;
+}): Promise<{ invitado: EventoInvitadoRow; error: null } | { error: string }> {
+  try {
+    const session = await createPrivateSession();
+    if (!session) return { error: "Inicia sesión para agregar un invitado." };
+    const nombreEvento = limpiarTexto(input.nombre_evento, EVENTO_NOMBRE_MAX);
+    const nombreInvitado = limpiarTexto(input.nombre_invitado, INVITADO_NOMBRE_MAX);
+    if (!nombreEvento || !fechaEventoValida(input.fecha_evento)) {
+      return { error: "Selecciona un evento válido." };
+    }
+    if (!nombreInvitado) {
+      return { error: "Escribe el nombre completo del invitado." };
+    }
+    const marcar = input.marcar_ingreso === true;
+    const ingresoPor = normalizarIngresoPor(input.ingreso_por);
+    if (marcar && !ingresoPor) {
+      return { error: "Selecciona Puesto 1 o Puesto 2 para registrar la entrada." };
+    }
+
+    const invitado = await insertarInvitadoIndividual(session.client, {
+      nombre_evento: nombreEvento,
+      fecha_evento: input.fecha_evento,
+      nombre_invitado: nombreInvitado,
+      id_invitado: limpiarOpcional(input.id_invitado, INVITADO_ID_MAX),
+      placa: limpiarPlaca(input.placa),
+      fecha_ingreso: marcar ? fechaIngresoActualCR() : null,
+      hora_ingreso: marcar ? horaIngresoActualCR() : null,
+      ingreso_por: marcar ? ingresoPor : null,
+    });
+    return { invitado, error: null };
+  } catch {
+    return { error: "No se pudo agregar el invitado." };
+  }
+}

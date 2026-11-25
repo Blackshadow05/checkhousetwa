@@ -1,6 +1,6 @@
 "use client";
 
-import { ClipboardList, House, CloudDownload, Grid2X2 } from "lucide-react";
+import { CalendarCheck2, ClipboardList, House, CloudDownload, Grid2X2 } from "lucide-react";
 import { SCREEN_ORDER, SCREENS, type ScreenId } from "@/lib/navigation/screens";
 import { useAppNavigationContext } from "@/components/shell/navigation-context";
 
@@ -8,6 +8,7 @@ const ICONS: Record<ScreenId, typeof House> = {
   otros: Grid2X2,
   inicio: House,
   revisiones: ClipboardList,
+  eventos: CalendarCheck2,
   sync: CloudDownload,
 };
 

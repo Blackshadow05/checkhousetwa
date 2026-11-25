@@ -6,6 +6,30 @@ type Table<Row, Insert = Partial<Row>> = { Row: Row; Insert: Insert; Update: Par
 export type UsuarioProfile = { id: number; Usuario: string; Rol: string | null; metodo_login: string | null; totp_enrolled: boolean; permite_google: boolean; auth_user_id: string | null; email: string | null; ultimo_login_at: string | null; ultimo_login_ip: string | null };
 export type SesionUsuario = { id: number; nombre: string; rol: string | null };
 export type UsuarioShell = { id: number; nombre: string; rol?: string | null };
+export type EventoInvitadoRow = {
+  id: string;
+  nombre_invitado: string;
+  id_invitado: string | null;
+  placa: string | null;
+  nombre_evento: string;
+  fecha_evento: string;
+  hora_ingreso: string | null;
+  fecha_ingreso: string | null;
+  ingreso_por: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type EventoInvitadoInsert = {
+  id?: string;
+  nombre_invitado: string;
+  id_invitado?: string | null;
+  placa?: string | null;
+  nombre_evento: string;
+  fecha_evento: string;
+  hora_ingreso?: string | null;
+  fecha_ingreso?: string | null;
+  ingreso_por?: string | null;
+};
 export type NotaRevisionCasita = {
   id: string;
   revision_id: string;
@@ -54,6 +78,7 @@ export type Database = {
   public: {
     Tables: {
       consejos_diarios: Table<ConsejoDiario>;
+      eventos_invitados: Table<EventoInvitadoRow, EventoInvitadoInsert>;
       horarios: Table<HorarioRow & { created_at: string | null }>;
       reporte_pantallas: Table<PantallaReport, Pick<PantallaReport, "nombre_usuario" | "fecha_hora" | "numero_casita" | "fotos" | "notas"> & Partial<Omit<PantallaReport, "id">>>;
       inventario_pantallas: Table<PantallaStock & { id: number; updated_at: string }>;
@@ -258,6 +283,7 @@ export type Database = {
       editar_campo_revision_casita: { Args: { p_id: string; p_editor_id: number; p_campo: string; p_esperado: string | null; p_nuevo: string | null }; Returns: RevisionCasita };
       verificar_credenciales_usuario: { Args: { p_usuario: string; p_password: string; p_ip?: string | null }; Returns: Json };
       topic_revisiones_casitas: { Args: Record<string, never>; Returns: string | null };
+      topic_eventos_invitados: { Args: Record<string, never>; Returns: string | null };
       guardar_revision_casita: { Args: { p_revision: Json; p_completa?: string | null }; Returns: RevisionCasita };
     };
     Enums: {

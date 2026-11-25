@@ -8,6 +8,7 @@ import { ReportesScreen } from "@/components/screens/reportes-screen";
 import { LoginLogsFeature, LoginLogsScreen } from "@/components/screens/login-logs-screen";
 import { EliminarRevisionesFeature, EliminarRevisionesScreen } from "@/components/screens/eliminar-revisiones-screen";
 import { EscanearMenuFeature, EscanearMenuScreen } from "@/components/screens/escanear-menu-screen";
+import { AgregarEventoFeature, AgregarEventoScreen } from "@/components/screens/agregar-evento-screen";
 import { EditarImagenFeature, EditarImagenScreen } from "@/components/screens/editar-imagen-screen";
 import { PantallaForm } from "@/components/screens/pantalla-form";
 import { PantallaPhotoGallery } from "@/components/screens/pantalla-photo-gallery";
@@ -32,7 +33,7 @@ function parentPath(target: string) {
   return "/otros";
 }
 
-export function OtrosScreen({ active, session }: { active: boolean; session: UsuarioShell }) {
+export function OtrosScreen({ active, session, onOpenEventos }: { active: boolean; session: UsuarioShell; onOpenEventos?: () => void }) {
   const [path, setPath] = useState("/otros");
   const [snapshot, setSnapshot] = useState<PantallaSnapshot | null>(null);
   const [loading, setLoading] = useState(false); const fetching = useRef(false);
@@ -47,6 +48,7 @@ export function OtrosScreen({ active, session }: { active: boolean; session: Usu
   const [loginLogsVisited, setLoginLogsVisited] = useState(false);
   const [deleteVisited, setDeleteVisited] = useState(false);
   const [scanVisited, setScanVisited] = useState(false);
+  const [agregarEventoVisited, setAgregarEventoVisited] = useState(false);
   const [imageVisited, setImageVisited] = useState(false);
   if (pdfReports && (!active || path !== "/reporte-pantallas")) setPdfReports(null);
   if (!active && message) setMessage("");
@@ -88,6 +90,7 @@ export function OtrosScreen({ active, session }: { active: boolean; session: Usu
       if (next === "/historial-accesos") setLoginLogsVisited(true);
       if (next === "/eliminar-revisiones") setDeleteVisited(true);
       if (next === "/escanear-menu") setScanVisited(true);
+      if (next === "/agregar-evento") setAgregarEventoVisited(true);
       if (next === "/editar-imagen") setImageVisited(true);
       if (previous !== next && screenFromPath(next) === "otros") requestAnimationFrame(() => {
         if ((window.location.pathname.replace(/\/$/, "") || "/") !== next) return;
@@ -149,6 +152,7 @@ export function OtrosScreen({ active, session }: { active: boolean; session: Usu
       <button type="button" className="pantalla-feature" onClick={() => navigate("/horarios")}><span className="pantalla-feature-icon"><CalendarDays size={27} aria-hidden /></span><span><strong>Horario laboral</strong><small>Turnos, vacaciones, horas extras y feriados</small></span><ArrowRight size={21} aria-hidden /></button>
       <button type="button" className="pantalla-feature" onClick={() => navigate("/reporte-pantallas")}><span className="pantalla-feature-icon"><Monitor size={27} aria-hidden /></span><span><strong>Reporte de pantallas</strong><small>Revisiones, movimientos e inventario</small></span><ArrowRight size={21} aria-hidden /></button>
       <EscanearMenuFeature onOpen={() => navigate("/escanear-menu")} />
+      <AgregarEventoFeature onOpen={() => navigate("/agregar-evento")} />
       {editaImagen && <EditarImagenFeature onOpen={() => navigate("/editar-imagen")} />}
       {esAdmin && <AdminUsuariosFeature onOpen={() => navigate("/admin-usuarios")} />}
       {esAdmin && <LoginLogsFeature onOpen={() => navigate("/historial-accesos")} />}
@@ -178,6 +182,7 @@ export function OtrosScreen({ active, session }: { active: boolean; session: Usu
     {pdfReports && active && path === "/reporte-pantallas" && <PantallaPdfSheet reports={pdfReports} onClose={() => setPdfReports(null)} />}
     {horariosVisited && <div hidden={path !== "/horarios"}><HorariosScreen key={session.id} visible={active && path === "/horarios"} session={session} onBack={backToOtros} /></div>}
     {scanVisited && <div hidden={path !== "/escanear-menu"}><EscanearMenuScreen key={session.id} onBack={backToOtros} /></div>}
+    {agregarEventoVisited && <div hidden={path !== "/agregar-evento"}><AgregarEventoScreen key={session.id} onBack={backToOtros} onOpenEventos={onOpenEventos} /></div>}
     {editaImagen && imageVisited && <div hidden={path !== "/editar-imagen"}><EditarImagenScreen key={session.id} onBack={backToOtros} /></div>}
     {esAdmin && loginLogsVisited && <div hidden={path !== "/historial-accesos"}><LoginLogsScreen key={session.id} visible={active && path === "/historial-accesos"} ownerId={session.id} onBack={backToOtros} /></div>}
     {esSuperAdmin && deleteVisited && <div hidden={path !== "/eliminar-revisiones"}><EliminarRevisionesScreen key={session.id} visible={active && path === "/eliminar-revisiones"} onBack={backToOtros} /></div>}

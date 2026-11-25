@@ -7,6 +7,7 @@ export const REVISIONES_TABLE = "revisiones_casitas";
 export const NOTAS_REVISIONES_TABLE = "notas_revisiones_casitas";
 export const REGISTRO_EDICIONES_TABLE = "Registro_ediciones";
 export const MENUS_TABLE = "menus";
+export const EVENTOS_INVITADOS_TABLE = "eventos_invitados";
 export const MENUS_AHEAD_DAYS = 10;
 export const IDB_NAME = "revision-casitas";
 export const IDB_VERSION = 2;
