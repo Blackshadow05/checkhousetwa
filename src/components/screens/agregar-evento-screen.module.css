@@ -594,6 +594,195 @@
   font-size: 15px;
 }
 
+/* Existing events list & delete confirmation */
+.existingSection {
+  display: grid;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.existingHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-inline: 2px;
+}
+
+.existingTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.screen .existingTitle h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.existingCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.screen .refreshBtn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
+}
+
+.successBanner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 13px;
+  border-radius: 13px;
+  background: var(--sage-bg);
+  color: var(--sage-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.existingList {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.existingItem {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 10px 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+}
+
+.existingBody {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.existingBody strong {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+.existingBody span {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.screen .deleteEventBtn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid color-mix(in oklab, var(--rose-text) 22%, var(--border));
+  background: var(--rose-bg);
+  color: var(--rose-text);
+}
+
+.existingEmpty {
+  margin: 0;
+  padding: 16px 14px;
+  border: 1px dashed var(--border);
+  border-radius: 16px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  text-align: center;
+}
+
+.existingSkeletons {
+  display: grid;
+  gap: 8px;
+}
+
+.existingSkeleton {
+  height: 64px;
+  border-radius: 16px;
+  background: var(--secondary);
+  opacity: 0.7;
+}
+
+.deleteSheet {
+  display: grid;
+  gap: 14px;
+  padding-bottom: 6px;
+}
+
+.deleteWarning {
+  display: grid;
+  gap: 5px;
+  padding: 13px 14px;
+  border-radius: 15px;
+  border: 1px solid color-mix(in oklab, var(--rose-text) 24%, transparent);
+  background: var(--rose-bg);
+  color: var(--rose-text);
+}
+
+.deleteWarningHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.deleteWarning p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.deleteCopy {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.deleteActions {
+  display: grid;
+  gap: 8px;
+}
+
+.screen .dangerBtn {
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 18px;
+  border-radius: 16px;
+  gap: 8px;
+  background: var(--rose-text);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 650;
+}
+
 @keyframes sweep {
   from {
     transform: translateY(-100%);

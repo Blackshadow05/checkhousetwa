@@ -4,6 +4,7 @@ import { createPrivateSession } from "@/lib/auth/session";
 import {
   actualizarDatosInvitado,
   actualizarIngresoInvitado,
+  eliminarInvitadosPorEvento,
   getEventosResumen,
   getInvitadosPorEvento,
   insertarInvitadoIndividual,
@@ -251,5 +252,32 @@ export async function agregarInvitadoAlEvento(input: {
     return { invitado, error: null };
   } catch {
     return { error: "No se pudo agregar el invitado." };
+  }
+}
+
+export async function eliminarEvento(input: {
+  nombre_evento: unknown;
+  fecha_evento: unknown;
+}): Promise<{ eliminados: number; error: null } | { error: string }> {
+  try {
+    const session = await createPrivateSession();
+    if (!session) return { error: "Inicia sesión para eliminar un evento." };
+    const nombreEvento = limpiarTexto(input.nombre_evento, EVENTO_NOMBRE_MAX);
+    if (!nombreEvento || !fechaEventoValida(input.fecha_evento)) {
+      return { error: "Selecciona un evento válido." };
+    }
+    const eliminados = await eliminarInvitadosPorEvento(
+      session.client,
+      nombreEvento,
+      input.fecha_evento,
+    );
+    if (eliminados === 0) {
+      return { error: "Este evento ya no existe o ya fue eliminado." };
+    }
+    return { eliminados, error: null };
+  } catch {
+    return {
+      error: "No se pudo eliminar el evento. Revisa tu conexión e inténtalo de nuevo.",
+    };
   }
 }

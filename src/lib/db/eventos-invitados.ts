@@ -147,3 +147,17 @@ export async function insertarInvitadoIndividual(
   if (error) throw error;
   return data;
 }
+
+export async function eliminarInvitadosPorEvento(
+  client: EventosClient,
+  nombreEvento: string,
+  fechaEvento: string,
+): Promise<number> {
+  const { count, error } = await client
+    .from(EVENTOS_INVITADOS_TABLE)
+    .delete({ count: "exact" })
+    .eq("nombre_evento", nombreEvento)
+    .eq("fecha_evento", fechaEvento);
+  if (error) throw error;
+  return count ?? 0;
+}

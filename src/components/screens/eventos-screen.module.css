@@ -708,6 +708,63 @@
   margin-top: 4px;
 }
 
+.warningCard {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in oklab, var(--amber-text) 24%, transparent);
+  background: var(--amber-bg);
+  color: var(--amber-text);
+}
+
+.warningHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.warningDetail {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.warningCopy {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.dangerBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 18px;
+  border-radius: 16px;
+  background: var(--rose-text);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+.dangerBtn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.dangerBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .sheetCheckbox {
   display: flex;
   align-items: center;

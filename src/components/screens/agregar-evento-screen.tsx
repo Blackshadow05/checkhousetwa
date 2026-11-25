@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -20,11 +20,16 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import { eliminarEvento, fetchEventosResumen } from "@/app/actions/eventos";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { DateInput } from "@/components/ui/date-input";
 import { useAgregarEvento } from "@/hooks/use-agregar-evento";
+import type { EventoResumen } from "@/lib/eventos-invitados";
 import { fechaTexto } from "@/lib/fechas";
+import { idbGet, idbPut, IDB_STORES } from "@/lib/idb/database";
 import styles from "./agregar-evento-screen.module.css";
+
+const RESUMEN_SNAPSHOT_ID = "eventos-resumen-v1";
 
 function invitadoCount(count: number) {
   return `${count} ${count === 1 ? "invitado" : "invitados"}`;
@@ -50,9 +55,11 @@ export function AgregarEventoFeature({ onOpen }: { onOpen: () => void }) {
 }
 
 export function AgregarEventoScreen({
+  visible = true,
   onBack,
   onOpenEventos,
 }: {
+  visible?: boolean;
   onBack: () => void;
   onOpenEventos?: () => void;
 }) {
@@ -62,6 +69,124 @@ export function AgregarEventoScreen({
   const anexarFoto = useRef(false);
   const [soloDudas, setSoloDudas] = useState(false);
   const [confirmarDescarte, setConfirmarDescarte] = useState(false);
+
+  // Existing events management (view & delete)
+  const [eventos, setEventos] = useState<EventoResumen[]>([]);
+  const [loadingEventos, setLoadingEventos] = useState(false);
+  const [eventosError, setEventosError] = useState("");
+  const [eventoAEliminar, setEventoAEliminar] = useState<EventoResumen | null>(null);
+  const [eliminandoEvento, setEliminandoEvento] = useState(false);
+  const [eliminarError, setEliminarError] = useState("");
+  const [eventoAviso, setEventoAviso] = useState("");
+  const fetchingEventos = useRef(false);
+
+  const cargarEventos = useCallback(async (silent = false) => {
+    if (fetchingEventos.current || !navigator.onLine) return;
+    fetchingEventos.current = true;
+    if (!silent) setLoadingEventos(true);
+    try {
+      const result = await fetchEventosResumen();
+      if (result.error) {
+        if (!silent) setEventosError(result.error);
+      } else {
+        setEventos(result.eventos);
+        setEventosError("");
+        void idbPut(IDB_STORES.snapshots, {
+          id: RESUMEN_SNAPSHOT_ID,
+          eventos: result.eventos,
+          updatedAt: new Date().toISOString(),
+        }).catch(() => {});
+      }
+    } catch {
+      if (!silent) setEventosError("No se pudieron cargar los eventos creados.");
+    } finally {
+      if (!silent) setLoadingEventos(false);
+      fetchingEventos.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    void idbGet<{ eventos?: EventoResumen[] }>(
+      IDB_STORES.snapshots,
+      RESUMEN_SNAPSHOT_ID,
+    )
+      .then((snap) => {
+        if (live && Array.isArray(snap?.eventos) && snap.eventos.length) {
+          setEventos((prev) => (prev.length ? prev : snap.eventos!));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!visible || !flow.online) return;
+    const timer = window.setTimeout(() => void cargarEventos(), 0);
+    return () => window.clearTimeout(timer);
+  }, [visible, flow.online, cargarEventos]);
+
+  useEffect(() => {
+    const onUpdated = () => {
+      if (navigator.onLine) void cargarEventos(true);
+    };
+    window.addEventListener("casitas:eventos-actualizados", onUpdated);
+    return () =>
+      window.removeEventListener("casitas:eventos-actualizados", onUpdated);
+  }, [cargarEventos]);
+
+  const confirmarEliminacionEvento = async () => {
+    if (!eventoAEliminar || eliminandoEvento) return;
+    if (!navigator.onLine) {
+      setEliminarError("Sin conexión. Conéctate para eliminar este evento.");
+      return;
+    }
+    const objetivo = eventoAEliminar;
+    setEliminandoEvento(true);
+    setEliminarError("");
+    try {
+      const result = await eliminarEvento({
+        nombre_evento: objetivo.nombre_evento,
+        fecha_evento: objetivo.fecha_evento,
+      });
+      if (result.error !== null) {
+        setEliminarError(result.error);
+        return;
+      }
+      setEventos((prev) => {
+        const next = prev.filter((item) => item.clave !== objetivo.clave);
+        void idbPut(IDB_STORES.snapshots, {
+          id: RESUMEN_SNAPSHOT_ID,
+          eventos: next,
+          updatedAt: new Date().toISOString(),
+        }).catch(() => {});
+        return next;
+      });
+      void idbPut(IDB_STORES.snapshots, {
+        id: `eventos-invitados-v1:${objetivo.clave}`,
+        invitados: [],
+        updatedAt: new Date().toISOString(),
+      }).catch(() => {});
+      setEventoAEliminar(null);
+      setEventoAviso(`Evento "${objetivo.nombre_evento}" eliminado.`);
+      window.dispatchEvent(
+        new CustomEvent("casitas:eventos-actualizados", {
+          detail: {
+            eliminado: true,
+            clave: objetivo.clave,
+            nombre_evento: objetivo.nombre_evento,
+            fecha_evento: objetivo.fecha_evento,
+          },
+        }),
+      );
+    } catch {
+      setEliminarError("No se pudo eliminar el evento. Revisa tu conexión.");
+    } finally {
+      setEliminandoEvento(false);
+    }
+  };
 
   const reading = flow.fase === "leyendo";
   const saving = flow.fase === "guardando";
@@ -241,6 +366,85 @@ export function AgregarEventoScreen({
             </button>
           </div>
         </form>
+      )}
+
+      {flow.fase === "evento" && (
+        <section className={styles.existingSection} aria-label="Eventos creados">
+          <div className={styles.existingHead}>
+            <div className={styles.existingTitle}>
+              <h2>Eventos creados</h2>
+              <span className={styles.existingCount}>{eventos.length}</span>
+            </div>
+            <button
+              type="button"
+              className={styles.refreshBtn}
+              aria-label="Actualizar eventos creados"
+              disabled={!flow.online || loadingEventos}
+              onClick={() => {
+                setEventoAviso("");
+                void cargarEventos();
+              }}
+            >
+              <RefreshCw
+                size={17}
+                className={loadingEventos ? styles.spin : undefined}
+                aria-hidden
+              />
+            </button>
+          </div>
+
+          {eventoAviso && (
+            <p className={styles.successBanner} role="status">
+              <Check size={16} aria-hidden />
+              <span>{eventoAviso}</span>
+            </p>
+          )}
+
+          {eventosError && (
+            <p className={styles.error} role="alert" style={{ marginTop: 0 }}>
+              <TriangleAlert size={17} aria-hidden />
+              <span>{eventosError}</span>
+            </p>
+          )}
+
+          {loadingEventos && eventos.length === 0 ? (
+            <div className={styles.existingSkeletons} aria-label="Cargando eventos">
+              <div className={styles.existingSkeleton} />
+              <div className={styles.existingSkeleton} />
+            </div>
+          ) : eventos.length === 0 ? (
+            <p className={styles.existingEmpty}>
+              Todavía no hay eventos guardados.
+            </p>
+          ) : (
+            <ul className={styles.existingList}>
+              {eventos.map((ev) => (
+                <li key={ev.clave} className={styles.existingItem}>
+                  <div className={styles.existingBody}>
+                    <strong>{ev.nombre_evento}</strong>
+                    <span>
+                      {fechaTexto(ev.fecha_evento)} · {ev.asistieron}/{ev.total}{" "}
+                      ingresaron
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.deleteEventBtn}
+                    aria-label={`Eliminar evento ${ev.nombre_evento}`}
+                    disabled={eliminandoEvento}
+                    onClick={() => {
+                      setEventoAviso("");
+                      setEliminarError("");
+                      setEventoAEliminar(ev);
+                    }}
+                  >
+                    <Trash2 size={18} aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
 
       {flow.fase !== "evento" && flow.fase !== "guardado" && (
@@ -717,6 +921,76 @@ export function AgregarEventoScreen({
             </button>
           </div>
         </div>
+      </BottomSheet>
+
+      <BottomSheet
+        open={eventoAEliminar !== null}
+        onClose={() => {
+          if (!eliminandoEvento) setEventoAEliminar(null);
+        }}
+        title="Eliminar evento"
+        swipeToClose
+      >
+        {eventoAEliminar && (
+          <div className={styles.deleteSheet}>
+            <div className={styles.deleteWarning} role="alert">
+              <div className={styles.deleteWarningHead}>
+                <TriangleAlert size={18} aria-hidden />
+                <span>{eventoAEliminar.nombre_evento}</span>
+              </div>
+              <p>
+                {fechaTexto(eventoAEliminar.fecha_evento)} ·{" "}
+                {invitadoCount(eventoAEliminar.total)}
+                {eventoAEliminar.asistieron > 0
+                  ? ` (${eventoAEliminar.asistieron} ya ingresaron)`
+                  : ""}
+              </p>
+            </div>
+
+            <p className={styles.deleteCopy}>
+              Esta acción eliminará el evento y toda su lista de invitados de
+              forma permanente. No se puede deshacer.
+            </p>
+
+            {eliminarError && (
+              <p className={styles.error} role="alert" style={{ marginTop: 0 }}>
+                <TriangleAlert size={16} aria-hidden />
+                <span>{eliminarError}</span>
+              </p>
+            )}
+
+            <div className={styles.deleteActions}>
+              <button
+                type="button"
+                className={styles.secondary}
+                disabled={eliminandoEvento}
+                onClick={() => setEventoAEliminar(null)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className={styles.dangerBtn}
+                disabled={eliminandoEvento || !flow.online}
+                onClick={() => void confirmarEliminacionEvento()}
+              >
+                {eliminandoEvento ? (
+                  <>
+                    <LoaderCircle size={18} className={styles.spin} aria-hidden />
+                    Eliminando…
+                  </>
+                ) : !flow.online ? (
+                  "Sin conexión"
+                ) : (
+                  <>
+                    <Trash2 size={18} aria-hidden />
+                    Sí, eliminar evento
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
       </BottomSheet>
     </section>
   );

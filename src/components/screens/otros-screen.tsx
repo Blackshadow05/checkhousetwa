@@ -182,7 +182,7 @@ export function OtrosScreen({ active, session, onOpenEventos }: { active: boolea
     {pdfReports && active && path === "/reporte-pantallas" && <PantallaPdfSheet reports={pdfReports} onClose={() => setPdfReports(null)} />}
     {horariosVisited && <div hidden={path !== "/horarios"}><HorariosScreen key={session.id} visible={active && path === "/horarios"} session={session} onBack={backToOtros} /></div>}
     {scanVisited && <div hidden={path !== "/escanear-menu"}><EscanearMenuScreen key={session.id} onBack={backToOtros} /></div>}
-    {agregarEventoVisited && <div hidden={path !== "/agregar-evento"}><AgregarEventoScreen key={session.id} onBack={backToOtros} onOpenEventos={onOpenEventos} /></div>}
+    {agregarEventoVisited && <div hidden={path !== "/agregar-evento"}><AgregarEventoScreen key={session.id} visible={active && path === "/agregar-evento"} onBack={backToOtros} onOpenEventos={onOpenEventos} /></div>}
     {editaImagen && imageVisited && <div hidden={path !== "/editar-imagen"}><EditarImagenScreen key={session.id} onBack={backToOtros} /></div>}
     {esAdmin && loginLogsVisited && <div hidden={path !== "/historial-accesos"}><LoginLogsScreen key={session.id} visible={active && path === "/historial-accesos"} ownerId={session.id} onBack={backToOtros} /></div>}
     {esSuperAdmin && deleteVisited && <div hidden={path !== "/eliminar-revisiones"}><EliminarRevisionesScreen key={session.id} visible={active && path === "/eliminar-revisiones"} onBack={backToOtros} /></div>}

@@ -7,6 +7,7 @@ import {
   Car,
   Check,
   Clock,
+  Download,
   IdCard,
   LoaderCircle,
   MapPin,
@@ -25,6 +26,7 @@ import {
   fetchInvitadosEvento,
   toggleIngresoInvitado,
 } from "@/app/actions/eventos";
+import { EventosExportSheet } from "@/components/screens/eventos-export-sheet";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import {
   claveEvento,
@@ -298,6 +300,13 @@ export function EventosScreen({
   const [savingNuevo, setSavingNuevo] = useState(false);
   const [nuevoError, setNuevoError] = useState("");
 
+  // Confirmation before unchecking an already checked-in guest
+  const [confirmarDesmarcar, setConfirmarDesmarcar] =
+    useState<EventoInvitadoRow | null>(null);
+
+  // Export CSV / Google Sheets sheet
+  const [exportarAbierto, setExportarAbierto] = useState(false);
+
   const fetchingEventos = useRef(false);
   const fetchingInvitados = useRef(false);
   const queuedInvitadosRefresh = useRef(false);
@@ -469,7 +478,7 @@ export function EventosScreen({
     cargarInvitados,
   ]);
 
-  // Listen to newly uploaded events from "Agregar evento"
+  // Listen to newly uploaded or deleted events from "Agregar evento"
   useEffect(() => {
     const onUpdated = (event: Event) => {
       const detail = (
@@ -477,8 +486,27 @@ export function EventosScreen({
           clave?: string;
           nombre_evento?: string;
           fecha_evento?: string;
+          eliminado?: boolean;
         }>
       ).detail;
+      if (detail?.eliminado && detail.nombre_evento && detail.fecha_evento) {
+        const current = readSavedConfig(userId);
+        if (
+          current.nombreEvento === detail.nombre_evento &&
+          current.fechaEvento === detail.fecha_evento
+        ) {
+          writeSavedConfig(userId, {
+            ...current,
+            nombreEvento: "",
+            fechaEvento: "",
+          });
+          setInvitados([]);
+          setBusqueda("");
+          setFiltro("todos");
+        }
+        if (navigator.onLine) void cargarEventos();
+        return;
+      }
       if (detail?.nombre_evento && detail?.fecha_evento) {
         const current = readSavedConfig(userId);
         writeSavedConfig(userId, {
@@ -623,13 +651,20 @@ export function EventosScreen({
     if (online) void cargarInvitados(nombreEvento, fechaEvento);
   };
 
-  const handleToggleIngreso = async (invitado: EventoInvitadoRow) => {
+  const handleToggleIngreso = async (
+    invitado: EventoInvitadoRow,
+    confirmado = false,
+  ) => {
     if (pendingIds.has(invitado.id) || !config.ingresoPor) return;
     if (!navigator.onLine) {
       setError("Sin conexión. Conéctate para registrar el ingreso.");
       return;
     }
     const yaAsistio = invitadoAsistio(invitado);
+    if (yaAsistio && !confirmado) {
+      setConfirmarDesmarcar(invitado);
+      return;
+    }
     const nuevoEstado = !yaAsistio;
     const previo = invitado;
 
@@ -847,21 +882,32 @@ export function EventosScreen({
         </div>
         <div className={styles.topActions}>
           {configurado && (
-            <button
-              type="button"
-              className={styles.iconBtn}
-              aria-label="Agregar invitado al evento"
-              onClick={() => {
-                setNuevoNombre("");
-                setNuevoId("");
-                setNuevoPlaca("");
-                setNuevoMarcar(true);
-                setNuevoError("");
-                setNuevoAbierto(true);
-              }}
-            >
-              <UserPlus size={19} aria-hidden />
-            </button>
+            <>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                aria-label="Exportar lista de invitados"
+                disabled={totalInvitados === 0}
+                onClick={() => setExportarAbierto(true)}
+              >
+                <Download size={19} aria-hidden />
+              </button>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                aria-label="Agregar invitado al evento"
+                onClick={() => {
+                  setNuevoNombre("");
+                  setNuevoId("");
+                  setNuevoPlaca("");
+                  setNuevoMarcar(true);
+                  setNuevoError("");
+                  setNuevoAbierto(true);
+                }}
+              >
+                <UserPlus size={19} aria-hidden />
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -1335,7 +1381,11 @@ export function EventosScreen({
                   type="button"
                   className={styles.secondaryBtn}
                   disabled={savingEdit}
-                  onClick={() => void guardarEdicion(false)}
+                  onClick={() => {
+                    const objetivo = editando;
+                    setEditando(null);
+                    setConfirmarDesmarcar(objetivo);
+                  }}
                 >
                   Quitar check de ingreso
                 </button>
@@ -1438,6 +1488,73 @@ export function EventosScreen({
           </button>
         </form>
       </BottomSheet>
+
+      {/* Confirmation sheet before unchecking an already checked-in guest */}
+      <BottomSheet
+        open={confirmarDesmarcar !== null}
+        onClose={() => setConfirmarDesmarcar(null)}
+        title="Ingreso ya registrado"
+        swipeToClose
+      >
+        {confirmarDesmarcar && (
+          <div className={styles.sheetStack}>
+            <div className={styles.warningCard} role="alert">
+              <div className={styles.warningHead}>
+                <TriangleAlert size={18} aria-hidden />
+                <span>{confirmarDesmarcar.nombre_invitado}</span>
+              </div>
+              <p className={styles.warningDetail}>
+                Esta entrada ya había sido registrada
+                {confirmarDesmarcar.hora_ingreso
+                  ? ` a las ${formatoHoraIngreso(confirmarDesmarcar.hora_ingreso)}`
+                  : ""}
+                {confirmarDesmarcar.ingreso_por
+                  ? ` en ${confirmarDesmarcar.ingreso_por}`
+                  : ""}
+                {confirmarDesmarcar.fecha_ingreso
+                  ? ` (${fechaTexto(confirmarDesmarcar.fecha_ingreso)})`
+                  : ""}
+                .
+              </p>
+            </div>
+
+            <p className={styles.warningCopy}>
+              ¿Deseas quitar este ingreso? Si confirmas, se borrará la hora y el
+              puesto registrados para este invitado.
+            </p>
+
+            <div className={styles.sheetActions}>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                onClick={() => setConfirmarDesmarcar(null)}
+              >
+                No, mantener ingreso
+              </button>
+              <button
+                type="button"
+                className={styles.dangerBtn}
+                onClick={() => {
+                  const objetivo = confirmarDesmarcar;
+                  setConfirmarDesmarcar(null);
+                  void handleToggleIngreso(objetivo, true);
+                }}
+              >
+                Sí, quitar ingreso
+              </button>
+            </div>
+          </div>
+        )}
+      </BottomSheet>
+
+      <EventosExportSheet
+        open={exportarAbierto}
+        onClose={() => setExportarAbierto(false)}
+        nombreEvento={config.nombreEvento}
+        fechaEvento={config.fechaEvento}
+        invitados={invitadosActivos}
+        alcanceInicial={filtro}
+      />
     </section>
   );
 }
