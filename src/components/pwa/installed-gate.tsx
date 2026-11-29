@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 
 const INSTALLED_QUERY = "(display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui)";
 
@@ -47,7 +48,9 @@ function isIos() {
 }
 
 export function InstalledGate({ restrict, children }: { restrict: boolean; children: ReactNode }) {
+  const pathname = usePathname();
   const state = useSyncExternalStore(subscribe, getState, getServerState);
+  if (pathname?.startsWith("/ver/")) return children;
   // Vercel Preview Deployments skip the install gate so reviewers can open links directly in a browser.
   if (!restrict || process.env.NEXT_PUBLIC_VERCEL_ENV === "preview") return children;
   return (

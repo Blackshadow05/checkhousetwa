@@ -288,7 +288,7 @@ function AppShellFrame({
             if (files.length) setShareEvidence({ id: draft.id, casita: String(Number(draft.values.casita)), files });
           }} />
           {navigation.screen === "revisiones" && !formVisible && !detailOpen && <NewRevisionFab away={fabAway} onSelect={openForm} />}
-          {showTop[navigation.screen] && !formVisible && !detailOpen && (
+          {navigation.screen !== "eventos" && showTop[navigation.screen] && !formVisible && !detailOpen && (
             <Fab
               onClick={() =>
                 screenElements.current[navigation.screen]?.scrollTo({

@@ -72,12 +72,90 @@ export async function getInvitadosPorEvento(
       .eq("nombre_evento", nombreEvento)
       .eq("fecha_evento", fechaEvento)
       .order("nombre_invitado", { ascending: true })
+      .order("id", { ascending: true })
       .range(offset, offset + PAGE_SIZE - 1);
     if (error) throw error;
     rows.push(...(data ?? []));
     if (!data || data.length < PAGE_SIZE) break;
   }
   return ordenarInvitados(rows);
+}
+
+export async function getInvitadosPorEventoDesde(
+  client: EventosClient,
+  nombreEvento: string,
+  fechaEvento: string,
+  desdeIso: string,
+): Promise<EventoInvitadoRow[]> {
+  const rows: EventoInvitadoRow[] = [];
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const { data, error } = await client
+      .from(EVENTOS_INVITADOS_TABLE)
+      .select("*")
+      .eq("nombre_evento", nombreEvento)
+      .eq("fecha_evento", fechaEvento)
+      .gte("updated_at", desdeIso)
+      .order("updated_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + PAGE_SIZE - 1);
+    if (error) throw error;
+    rows.push(...(data ?? []));
+    if (!data || data.length < PAGE_SIZE) break;
+  }
+  return rows;
+}
+
+export type ResultadoActualizacionInvitado =
+  | { invitado: EventoInvitadoRow; yaRegistrado: boolean }
+  | { invitado: null; yaRegistrado: false };
+
+async function actualizarInvitado(
+  client: EventosClient,
+  id: string,
+  cambios: Database["public"]["Tables"]["eventos_invitados"]["Update"],
+  soloSiNoIngreso: boolean,
+): Promise<ResultadoActualizacionInvitado> {
+  if (!soloSiNoIngreso) {
+    const { data, error } = await client
+      .from(EVENTOS_INVITADOS_TABLE)
+      .update(cambios)
+      .eq("id", id)
+      .select("*")
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return { invitado: null, yaRegistrado: false };
+    return { invitado: data, yaRegistrado: false };
+  }
+
+  for (let intento = 0; intento < 2; intento += 1) {
+    const { data, error } = await client
+      .from(EVENTOS_INVITADOS_TABLE)
+      .update(cambios)
+      .eq("id", id)
+      .is("hora_ingreso", null)
+      .is("fecha_ingreso", null)
+      .select("*")
+      .maybeSingle();
+    if (error) throw error;
+    if (data) {
+      return { invitado: data, yaRegistrado: false };
+    }
+
+    const { data: actual, error: fetchError } = await client
+      .from(EVENTOS_INVITADOS_TABLE)
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+    if (fetchError) throw fetchError;
+    if (!actual) {
+      return { invitado: null, yaRegistrado: false };
+    }
+    if (invitadoAsistio(actual)) {
+      return { invitado: actual, yaRegistrado: true };
+    }
+  }
+
+  throw new Error("Conflicto concurrente al registrar el ingreso.");
 }
 
 export async function insertarInvitadosEvento(
@@ -104,15 +182,9 @@ export async function actualizarIngresoInvitado(
     ingreso_por: string | null;
     placa?: string | null;
   },
-): Promise<EventoInvitadoRow> {
-  const { data, error } = await client
-    .from(EVENTOS_INVITADOS_TABLE)
-    .update(cambios)
-    .eq("id", id)
-    .select("*")
-    .single();
-  if (error) throw error;
-  return data;
+  soloSiNoIngreso: boolean = Boolean(cambios.hora_ingreso || cambios.fecha_ingreso),
+): Promise<ResultadoActualizacionInvitado> {
+  return actualizarInvitado(client, id, cambios, soloSiNoIngreso);
 }
 
 export async function actualizarDatosInvitado(
@@ -122,17 +194,13 @@ export async function actualizarDatosInvitado(
     nombre_invitado?: string;
     id_invitado?: string | null;
     placa?: string | null;
+    fecha_ingreso?: string | null;
+    hora_ingreso?: string | null;
     ingreso_por?: string | null;
   },
-): Promise<EventoInvitadoRow> {
-  const { data, error } = await client
-    .from(EVENTOS_INVITADOS_TABLE)
-    .update(cambios)
-    .eq("id", id)
-    .select("*")
-    .single();
-  if (error) throw error;
-  return data;
+  soloSiNoIngreso: boolean = Boolean(cambios.hora_ingreso || cambios.fecha_ingreso),
+): Promise<ResultadoActualizacionInvitado> {
+  return actualizarInvitado(client, id, cambios, soloSiNoIngreso);
 }
 
 export async function insertarInvitadoIndividual(

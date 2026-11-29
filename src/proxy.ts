@@ -1,4 +1,4 @@
-import type { NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/update-session";
 
 const MOBILE_USER_AGENT = /Android|iPhone|iPod/i;
@@ -35,9 +35,13 @@ function isMobileRequest(request: NextRequest) {
 }
 
 export async function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  if (pathname.startsWith("/ver/") || pathname.startsWith("/api/ver/")) {
+    return NextResponse.next();
+  }
   if (
     process.env.VERCEL_ENV === "production" &&
-    !request.nextUrl.pathname.startsWith("/.well-known/") &&
+    !pathname.startsWith("/.well-known/") &&
     !isMobileRequest(request)
   ) {
     return new Response(BLOCKED_PAGE, {

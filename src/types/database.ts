@@ -30,6 +30,26 @@ export type EventoInvitadoInsert = {
   fecha_ingreso?: string | null;
   ingreso_por?: string | null;
 };
+export type EventoEnlaceRow = {
+  id: string;
+  token: string;
+  nombre_evento: string;
+  fecha_evento: string;
+  activo: boolean;
+  expira_en: string;
+  creado_por: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type EventoEnlaceInsert = {
+  id?: string;
+  token: string;
+  nombre_evento: string;
+  fecha_evento: string;
+  activo?: boolean;
+  expira_en: string;
+  creado_por?: string | null;
+};
 export type NotaRevisionCasita = {
   id: string;
   revision_id: string;
@@ -79,6 +99,7 @@ export type Database = {
     Tables: {
       consejos_diarios: Table<ConsejoDiario>;
       eventos_invitados: Table<EventoInvitadoRow, EventoInvitadoInsert>;
+      eventos_enlaces_compartidos: Table<EventoEnlaceRow, EventoEnlaceInsert>;
       horarios: Table<HorarioRow & { created_at: string | null }>;
       reporte_pantallas: Table<PantallaReport, Pick<PantallaReport, "nombre_usuario" | "fecha_hora" | "numero_casita" | "fotos" | "notas"> & Partial<Omit<PantallaReport, "id">>>;
       inventario_pantallas: Table<PantallaStock & { id: number; updated_at: string }>;

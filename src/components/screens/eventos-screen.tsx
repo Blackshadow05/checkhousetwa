@@ -1,21 +1,29 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   CalendarCheck2,
   CalendarPlus,
-  Car,
   Check,
-  Clock,
+  ChevronDown,
   Download,
-  IdCard,
   LoaderCircle,
   MapPin,
+  MoreHorizontal,
   RefreshCw,
   Search,
+  Share2,
   SlidersHorizontal,
   TriangleAlert,
   UserPlus,
+  WifiOff,
   X,
 } from "lucide-react";
 import {
@@ -24,9 +32,11 @@ import {
   fetchCanalEventos,
   fetchEventosResumen,
   fetchInvitadosEvento,
+  fetchInvitadosEventoDesde,
   toggleIngresoInvitado,
 } from "@/app/actions/eventos";
 import { EventosExportSheet } from "@/components/screens/eventos-export-sheet";
+import { EventosShareSheet } from "@/components/screens/eventos-share-sheet";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import {
   claveEvento,
@@ -41,8 +51,9 @@ import {
   type EventoResumen,
   type IngresoPorOpcion,
 } from "@/lib/eventos-invitados";
-import { fechaTexto } from "@/lib/fechas";
+import { fechaCorta, fechaTexto } from "@/lib/fechas";
 import { idbGet, idbPut, IDB_STORES } from "@/lib/idb/database";
+import { preserveKeyboardFocus } from "@/lib/keyboard-focus";
 import { getBrowserSupabase } from "@/lib/supabase/browser";
 import { useOnline } from "@/lib/use-online";
 import type { EventoInvitadoRow } from "@/types/database";
@@ -51,8 +62,10 @@ import styles from "./eventos-screen.module.css";
 
 const CONFIG_EVENT = "casitas:eventos-config-change";
 const RESUMEN_SNAPSHOT_ID = "eventos-resumen-v1";
-const REALTIME_DEBOUNCE_MS = 220;
+const REALTIME_DEBOUNCE_MS = 750;
 const REALTIME_RETRY_MS = 20_000;
+const IDB_SNAPSHOT_DEBOUNCE_MS = 350;
+const TOAST_DURATION_MS = 5_000;
 
 type SavedConfig = {
   nombreEvento: string;
@@ -61,6 +74,13 @@ type SavedConfig = {
 };
 
 type FiltroEstado = "todos" | "pendientes" | "ingresaron";
+
+type ToastState = {
+  id: number;
+  tone: "success" | "error";
+  message: string;
+  undoInvitado?: EventoInvitadoRow;
+};
 
 const EMPTY_CONFIG: SavedConfig = {
   nombreEvento: "",
@@ -123,9 +143,128 @@ function invitadosSnapshotId(clave: string) {
   return `eventos-invitados-v1:${clave}`;
 }
 
+function mensajeYaRegistrado(actual: EventoInvitadoRow): string {
+  const hora = formatoHoraIngreso(actual.hora_ingreso);
+  return `${actual.nombre_invitado} ya había ingresado${
+    hora ? ` a las ${hora}` : ""
+  }${actual.ingreso_por ? ` en ${actual.ingreso_por}` : ""}`;
+}
+
+function maxUpdatedAtDeFilas(
+  filas: readonly EventoInvitadoRow[],
+  inicial?: string,
+): string | undefined {
+  let maxIso = inicial;
+  let maxMs = inicial ? Date.parse(inicial) : Number.NEGATIVE_INFINITY;
+  if (Number.isNaN(maxMs)) {
+    maxIso = undefined;
+    maxMs = Number.NEGATIVE_INFINITY;
+  }
+  for (const row of filas) {
+    if (!row.updated_at) continue;
+    const ms = Date.parse(row.updated_at);
+    if (
+      !Number.isNaN(ms) &&
+      (ms > maxMs || (ms === maxMs && maxIso !== undefined && row.updated_at > maxIso))
+    ) {
+      maxMs = ms;
+      maxIso = row.updated_at;
+    }
+  }
+  return maxIso;
+}
+
+function invitadoIgual(a: EventoInvitadoRow, b: EventoInvitadoRow): boolean {
+  return (
+    a.updated_at === b.updated_at &&
+    a.nombre_invitado === b.nombre_invitado &&
+    a.id_invitado === b.id_invitado &&
+    a.placa === b.placa &&
+    a.hora_ingreso === b.hora_ingreso &&
+    a.fecha_ingreso === b.fecha_ingreso &&
+    a.ingreso_por === b.ingreso_por
+  );
+}
+
+function esMasAntiguo(candidatoIso: string, actualIso: string): boolean {
+  const candMs = Date.parse(candidatoIso);
+  const actMs = Date.parse(actualIso);
+  if (!Number.isNaN(candMs) && !Number.isNaN(actMs)) {
+    if (candMs !== actMs) return candMs < actMs;
+    return candidatoIso < actualIso;
+  }
+  return false;
+}
+
+function fusionarInvitadosIncrementales(
+  prev: EventoInvitadoRow[],
+  cambios: readonly EventoInvitadoRow[],
+  pendientes: ReadonlySet<string>,
+): EventoInvitadoRow[] {
+  if (!cambios.length) return prev;
+  const indexById = new Map<string, number>();
+  for (let i = 0; i < prev.length; i += 1) {
+    indexById.set(prev[i].id, i);
+  }
+  let next: EventoInvitadoRow[] | null = null;
+  let necesitaReordenar = false;
+
+  for (const row of cambios) {
+    if (pendientes.has(row.id)) continue;
+    const idx = indexById.get(row.id);
+    if (idx === undefined) {
+      if (!next) next = [...prev];
+      indexById.set(row.id, next.length);
+      next.push(row);
+      necesitaReordenar = true;
+    } else {
+      const actual = (next ?? prev)[idx];
+      if (invitadoIgual(actual, row)) continue;
+      if (esMasAntiguo(row.updated_at, actual.updated_at)) continue;
+      if (!next) next = [...prev];
+      if (actual.nombre_invitado !== row.nombre_invitado) {
+        necesitaReordenar = true;
+      }
+      next[idx] = row;
+    }
+  }
+
+  if (!next) return prev;
+  return necesitaReordenar ? ordenarInvitados(next) : next;
+}
+
+function formatSyncTime(iso: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return formatoHoraIngreso(horaIngresoActualCR(date));
+}
+
+function clasificarBusquedaWalkIn(consulta: string): {
+  nombre: string;
+  id: string;
+  placa: string;
+} {
+  const texto = consulta.trim();
+  if (!texto) return { nombre: "", id: "", placa: "" };
+  if (/^[\d\s-]+$/.test(texto) && /\d/.test(texto)) {
+    return { nombre: "", id: texto, placa: "" };
+  }
+  if (
+    texto.length <= 10 &&
+    /^[A-Za-z0-9-]+$/.test(texto) &&
+    /\d/.test(texto) &&
+    /[A-Za-z]/.test(texto)
+  ) {
+    return { nombre: "", id: "", placa: texto.toUpperCase() };
+  }
+  return { nombre: texto, id: "", placa: "" };
+}
+
 function SelectorEventoForm({
   eventos,
   loadingEventos,
+  hoyCR,
   selectedEventoClave,
   onSelectEvento,
   selectedIngreso,
@@ -136,6 +275,7 @@ function SelectorEventoForm({
 }: {
   eventos: EventoResumen[];
   loadingEventos: boolean;
+  hoyCR: string;
   selectedEventoClave: string;
   onSelectEvento: (clave: string) => void;
   selectedIngreso: IngresoPorOpcion | "";
@@ -152,15 +292,22 @@ function SelectorEventoForm({
           <span className={styles.setupStep}>1</span>
         </div>
         {loadingEventos && !eventos.length ? (
-          <div className={styles.skeletonList}>
-            <div className={styles.skeletonItem} />
-            <div className={styles.skeletonItem} />
+          <div className={styles.skeletonCard} aria-label="Cargando eventos">
+            <div className={styles.skeletonRow}>
+              <div className={styles.skeletonBody}>
+                <div className={styles.skeletonLine} />
+                <div className={styles.skeletonLineShort} />
+              </div>
+            </div>
+            <div className={styles.skeletonRow}>
+              <div className={styles.skeletonBody}>
+                <div className={styles.skeletonLine} />
+                <div className={styles.skeletonLineShort} />
+              </div>
+            </div>
           </div>
         ) : eventos.length === 0 ? (
-          <div
-            className={styles.emptyCard}
-            style={{ marginTop: 0, border: "none", padding: "12px 4px" }}
-          >
+          <div className={styles.setupEmpty}>
             <p>Todavía no hay eventos cargados.</p>
             {onOpenAgregarEvento && (
               <button
@@ -181,6 +328,7 @@ function SelectorEventoForm({
           >
             {eventos.map((ev) => {
               const selected = selectedEventoClave === ev.clave;
+              const esHoy = ev.fecha_evento === hoyCR;
               return (
                 <button
                   key={ev.clave}
@@ -192,9 +340,12 @@ function SelectorEventoForm({
                   onClick={() => onSelectEvento(ev.clave)}
                 >
                   <span className={styles.eventOptionBody}>
-                    <strong>{ev.nombre_evento}</strong>
-                    <span>
-                      {fechaTexto(ev.fecha_evento)} · {ev.asistieron}/{ev.total} ingresaron
+                    <span className={styles.eventOptionTitleRow}>
+                      <strong>{ev.nombre_evento}</strong>
+                      {esHoy && <span className={styles.todayBadge}>Hoy</span>}
+                    </span>
+                    <span className={styles.eventOptionMeta}>
+                      {fechaTexto(ev.fecha_evento, hoyCR)} · {ev.asistieron}/{ev.total} ingresaron
                     </span>
                   </span>
                   <span className={styles.optionCheck} aria-hidden>
@@ -260,6 +411,7 @@ export function EventosScreen({
   onOpenAgregarEvento?: () => void;
 }) {
   const online = useOnline();
+  const hoyCR = fechaIngresoActualCR();
   const getUserConfig = useCallback(() => readSavedConfig(userId), [userId]);
   const config = useSyncExternalStore(
     subscribeConfig,
@@ -269,13 +421,23 @@ export function EventosScreen({
   const [eventos, setEventos] = useState<EventoResumen[]>([]);
   const [loadingEventos, setLoadingEventos] = useState(false);
   const [invitados, setInvitados] = useState<EventoInvitadoRow[]>([]);
+  const [invitadosClave, setInvitadosClave] = useState("");
   const [loadingInvitados, setLoadingInvitados] = useState(false);
-  const [cached, setCached] = useState(true);
-  const [error, setError] = useState("");
+  const [cached, setCached] = useState(false);
+  const [ultimaSyncIso, setUltimaSyncIso] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [busqueda, setBusqueda] = useState("");
   const [filtro, setFiltro] = useState<FiltroEstado>("todos");
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
   const [realtimeLive, setRealtimeLive] = useState(false);
+
+  // Floating toast (undo check-in + action errors)
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<number | undefined>(undefined);
+  const toastSeqRef = useRef(0);
+
+  // Options sheet ("⋯")
+  const [opcionesAbierto, setOpcionesAbierto] = useState(false);
 
   // Setup / Change sheet drafts
   const [selectorAbierto, setSelectorAbierto] = useState(false);
@@ -288,6 +450,8 @@ export function EventosScreen({
   const [editIdInvitado, setEditIdInvitado] = useState("");
   const [editPlaca, setEditPlaca] = useState("");
   const [editIngresoPor, setEditIngresoPor] = useState<IngresoPorOpcion | "">("");
+  const [mostrarEditarIdentidad, setMostrarEditarIdentidad] = useState(false);
+  const [confirmarAnularInline, setConfirmarAnularInline] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState("");
 
@@ -296,35 +460,119 @@ export function EventosScreen({
   const [nuevoNombre, setNuevoNombre] = useState("");
   const [nuevoId, setNuevoId] = useState("");
   const [nuevoPlaca, setNuevoPlaca] = useState("");
-  const [nuevoMarcar, setNuevoMarcar] = useState(true);
-  const [savingNuevo, setSavingNuevo] = useState(false);
+  const [savingNuevoMode, setSavingNuevoMode] = useState<"ingresar" | "solo" | null>(
+    null,
+  );
   const [nuevoError, setNuevoError] = useState("");
 
-  // Confirmation before unchecking an already checked-in guest
+  // Confirmation before unchecking directly from the list
   const [confirmarDesmarcar, setConfirmarDesmarcar] =
     useState<EventoInvitadoRow | null>(null);
 
   // Export CSV / Google Sheets sheet
   const [exportarAbierto, setExportarAbierto] = useState(false);
 
+  // Share live view sheet
+  const [compartirAbierto, setCompartirAbierto] = useState(false);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const fetchingEventos = useRef(false);
   const fetchingInvitados = useRef(false);
   const queuedInvitadosRefresh = useRef(false);
+  const queuedNonSilentRefreshRef = useRef(false);
+  const syncingIncrementalRef = useRef(false);
+  const queuedIncrementalSyncRef = useRef(false);
+  const pendingFullRefreshRef = useRef(false);
+  const realtimeConnectedRef = useRef(false);
+  const lastUpdatedAtByClaveRef = useRef<Map<string, string>>(new Map());
+  const serverSyncedKeysRef = useRef<Set<string>>(new Set());
+  const serverSyncVersionByClaveRef = useRef<Map<string, number>>(new Map());
+  const invitadosClaveRef = useRef("");
+  const invitadosRef = useRef<EventoInvitadoRow[]>(invitados);
   const pendingIdsRef = useRef<Set<string>>(new Set());
   const configRef = useRef(config);
+  const activeRef = useRef(active);
   const selectorAbiertoRef = useRef(selectorAbierto);
 
   useEffect(() => {
-    pendingIdsRef.current = pendingIds;
-  }, [pendingIds]);
+    invitadosRef.current = invitados;
+  }, [invitados]);
 
   useEffect(() => {
     configRef.current = config;
   }, [config]);
 
   useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
+
+  useEffect(() => {
     selectorAbiertoRef.current = selectorAbierto;
   }, [selectorAbierto]);
+
+  const marcarPendiente = useCallback((id: string) => {
+    const next = new Set(pendingIdsRef.current);
+    next.add(id);
+    pendingIdsRef.current = next;
+    setPendingIds(next);
+  }, []);
+
+  const liberarPendiente = useCallback((id: string) => {
+    if (!pendingIdsRef.current.has(id)) return;
+    const next = new Set(pendingIdsRef.current);
+    next.delete(id);
+    pendingIdsRef.current = next;
+    setPendingIds(next);
+  }, []);
+
+  const registrarCursorServidor = useCallback(
+    (
+      clave: string,
+      filas: readonly EventoInvitadoRow[],
+      reemplazar = false,
+    ) => {
+      if (!clave) return;
+      if (reemplazar) {
+        const maxIso = maxUpdatedAtDeFilas(filas);
+        if (maxIso) {
+          lastUpdatedAtByClaveRef.current.set(clave, maxIso);
+        } else {
+          lastUpdatedAtByClaveRef.current.delete(clave);
+        }
+        return;
+      }
+      const prev = lastUpdatedAtByClaveRef.current.get(clave);
+      const next = maxUpdatedAtDeFilas(filas, prev);
+      if (next) {
+        lastUpdatedAtByClaveRef.current.set(clave, next);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    window.clearTimeout(toastTimerRef.current);
+    setToast(null);
+  }, []);
+
+  const showToast = useCallback(
+    (next: Omit<ToastState, "id">) => {
+      window.clearTimeout(toastTimerRef.current);
+      const id = ++toastSeqRef.current;
+      setToast({ ...next, id });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast((current) => (current?.id === id ? null : current));
+      }, TOAST_DURATION_MS);
+      return id;
+    },
+    [],
+  );
 
   const eventoSeleccionadoClave =
     config.nombreEvento && config.fechaEvento
@@ -339,10 +587,10 @@ export function EventosScreen({
     try {
       const result = await fetchEventosResumen();
       if (result.error) {
-        if (!silent) setError(result.error);
+        if (!silent) setLoadError(result.error);
       } else {
         setEventos(result.eventos);
-        if (!silent) setError("");
+        if (!silent) setLoadError("");
         void idbPut(IDB_STORES.snapshots, {
           id: RESUMEN_SNAPSHOT_ID,
           eventos: result.eventos,
@@ -350,7 +598,7 @@ export function EventosScreen({
         }).catch(() => {});
       }
     } catch {
-      if (!silent) setError("No se pudieron cargar los eventos.");
+      if (!silent) setLoadError("No se pudieron cargar los eventos.");
     } finally {
       if (!silent) setLoadingEventos(false);
       fetchingEventos.current = false;
@@ -362,10 +610,15 @@ export function EventosScreen({
       if (!nombreEvento || !fechaEvento || !navigator.onLine) return;
       if (fetchingInvitados.current) {
         queuedInvitadosRefresh.current = true;
+        if (!silent) {
+          queuedNonSilentRefreshRef.current = true;
+          setLoadingInvitados(true);
+        }
         return;
       }
       fetchingInvitados.current = true;
-      if (!silent) setLoadingInvitados(true);
+      let showLoading = !silent;
+      if (showLoading) setLoadingInvitados(true);
       let targetNombre = nombreEvento;
       let targetFecha = fechaEvento;
       let modoSilencioso = silent;
@@ -373,10 +626,18 @@ export function EventosScreen({
         while (targetNombre && targetFecha && navigator.onLine) {
           queuedInvitadosRefresh.current = false;
           const clave = claveEvento(targetNombre, targetFecha);
-          const result = await fetchInvitadosEvento(targetNombre, targetFecha);
-          if (result.error) {
-            if (!modoSilencioso) setError(result.error);
-          } else {
+          const currentKeyBefore =
+            configRef.current.nombreEvento && configRef.current.fechaEvento
+              ? claveEvento(
+                  configRef.current.nombreEvento,
+                  configRef.current.fechaEvento,
+                )
+              : "";
+          if (currentKeyBefore === clave) {
+            pendingFullRefreshRef.current = false;
+          }
+          try {
+            const result = await fetchInvitadosEvento(targetNombre, targetFecha);
             const currentKey =
               configRef.current.nombreEvento && configRef.current.fechaEvento
                 ? claveEvento(
@@ -384,41 +645,173 @@ export function EventosScreen({
                     configRef.current.fechaEvento,
                   )
                 : "";
-            if (currentKey === clave) {
-              setInvitados((prev) => {
-                const pendientes = pendingIdsRef.current;
-                if (!pendientes.size) return result.invitados;
-                const prevById = new Map(prev.map((row) => [row.id, row]));
-                return result.invitados.map((row) =>
-                  pendientes.has(row.id) ? (prevById.get(row.id) ?? row) : row,
-                );
-              });
-              setCached(false);
-              if (!modoSilencioso) setError("");
+            if (result.error) {
+              if (
+                currentKey === clave &&
+                (!modoSilencioso || !serverSyncedKeysRef.current.has(clave))
+              ) {
+                setLoadError(result.error);
+              }
+            } else {
+              const nowIso = new Date().toISOString();
+              registrarCursorServidor(clave, result.invitados, true);
+              serverSyncVersionByClaveRef.current.set(
+                clave,
+                (serverSyncVersionByClaveRef.current.get(clave) ?? 0) + 1,
+              );
+              if (currentKey === clave) {
+                serverSyncedKeysRef.current.add(clave);
+                invitadosClaveRef.current = clave;
+                setInvitadosClave(clave);
+                setInvitados((prev) => {
+                  const pendientes = pendingIdsRef.current;
+                  if (!pendientes.size) return result.invitados;
+                  const prevById = new Map(prev.map((row) => [row.id, row]));
+                  return result.invitados.map((row) =>
+                    pendientes.has(row.id) ? (prevById.get(row.id) ?? row) : row,
+                  );
+                });
+                setCached(false);
+                setUltimaSyncIso(nowIso);
+                setLoadError("");
+              } else {
+                void idbPut(IDB_STORES.snapshots, {
+                  id: invitadosSnapshotId(clave),
+                  invitados: result.invitados,
+                  updatedAt: nowIso,
+                }).catch(() => {});
+              }
             }
-            void idbPut(IDB_STORES.snapshots, {
-              id: invitadosSnapshotId(clave),
-              invitados: result.invitados,
-              updatedAt: new Date().toISOString(),
-            }).catch(() => {});
+          } catch {
+            const currentKey =
+              configRef.current.nombreEvento && configRef.current.fechaEvento
+                ? claveEvento(
+                    configRef.current.nombreEvento,
+                    configRef.current.fechaEvento,
+                  )
+                : "";
+            if (
+              currentKey === clave &&
+              (!modoSilencioso || !serverSyncedKeysRef.current.has(clave))
+            ) {
+              setLoadError(
+                "No se pudo actualizar la lista. Conservamos los últimos datos guardados.",
+              );
+            }
           }
           if (!queuedInvitadosRefresh.current) break;
           targetNombre = configRef.current.nombreEvento;
           targetFecha = configRef.current.fechaEvento;
-          modoSilencioso = true;
-        }
-      } catch {
-        if (!modoSilencioso) {
-          setError(
-            "No se pudo actualizar la lista. Conservamos los últimos datos guardados.",
-          );
+          modoSilencioso = !queuedNonSilentRefreshRef.current;
+          queuedNonSilentRefreshRef.current = false;
+          if (!modoSilencioso) {
+            showLoading = true;
+            setLoadingInvitados(true);
+          }
         }
       } finally {
-        if (!silent) setLoadingInvitados(false);
+        if (showLoading || queuedNonSilentRefreshRef.current) {
+          setLoadingInvitados(false);
+        }
+        queuedNonSilentRefreshRef.current = false;
         fetchingInvitados.current = false;
       }
     },
-    [],
+    [registrarCursorServidor],
+  );
+
+  const sincronizarInvitadosIncremental = useCallback(
+    async (nombreEvento: string, fechaEvento: string) => {
+      if (!nombreEvento || !fechaEvento || !navigator.onLine) return;
+      if (fetchingInvitados.current) {
+        queuedInvitadosRefresh.current = true;
+        return;
+      }
+      if (syncingIncrementalRef.current) {
+        queuedIncrementalSyncRef.current = true;
+        return;
+      }
+      syncingIncrementalRef.current = true;
+      let targetNombre = nombreEvento;
+      let targetFecha = fechaEvento;
+      try {
+        while (targetNombre && targetFecha && navigator.onLine) {
+          queuedIncrementalSyncRef.current = false;
+          const clave = claveEvento(targetNombre, targetFecha);
+          const cursor = lastUpdatedAtByClaveRef.current.get(clave);
+          const cursorMs = cursor ? Date.parse(cursor) : Number.NaN;
+          if (
+            pendingFullRefreshRef.current ||
+            !cursor ||
+            Number.isNaN(cursorMs) ||
+            !serverSyncedKeysRef.current.has(clave)
+          ) {
+            pendingFullRefreshRef.current = false;
+            syncingIncrementalRef.current = false;
+            void cargarInvitados(targetNombre, targetFecha, true);
+            return;
+          }
+          const syncVersionAtStart =
+            serverSyncVersionByClaveRef.current.get(clave) ?? 0;
+          const cursorConMargen = new Date(cursorMs - 2_000).toISOString();
+          const result = await fetchInvitadosEventoDesde(
+            targetNombre,
+            targetFecha,
+            cursorConMargen,
+          );
+          if (result.error === null && result.invitados.length > 0) {
+            const currentKey =
+              configRef.current.nombreEvento && configRef.current.fechaEvento
+                ? claveEvento(
+                    configRef.current.nombreEvento,
+                    configRef.current.fechaEvento,
+                  )
+                : "";
+            if (
+              currentKey === clave &&
+              invitadosClaveRef.current === clave &&
+              serverSyncedKeysRef.current.has(clave) &&
+              (serverSyncVersionByClaveRef.current.get(clave) ?? 0) ===
+                syncVersionAtStart
+            ) {
+              const pendientes = pendingIdsRef.current;
+              const aplicables = result.invitados.filter(
+                (row) => !pendientes.has(row.id),
+              );
+              if (aplicables.length > 0) {
+                if (aplicables.length === result.invitados.length) {
+                  registrarCursorServidor(clave, aplicables);
+                }
+                const merged = fusionarInvitadosIncrementales(
+                  invitadosRef.current,
+                  aplicables,
+                  pendientes,
+                );
+                if (merged !== invitadosRef.current) {
+                  setInvitados((prev) =>
+                    fusionarInvitadosIncrementales(
+                      prev,
+                      aplicables,
+                      pendingIdsRef.current,
+                    ),
+                  );
+                  setCached(false);
+                  setUltimaSyncIso(new Date().toISOString());
+                }
+              }
+            }
+          }
+          if (!queuedIncrementalSyncRef.current) break;
+          targetNombre = configRef.current.nombreEvento;
+          targetFecha = configRef.current.fechaEvento;
+        }
+      } catch {
+        // Silent incremental sync: keep current state intact on transient errors.
+      } finally {
+        syncingIncrementalRef.current = false;
+      }
+    },
+    [cargarInvitados, registrarCursorServidor],
   );
 
   // Hydrate cached events summary from IndexedDB
@@ -439,18 +832,48 @@ export function EventosScreen({
     };
   }, []);
 
-  // Hydrate cached guests for selected event from IndexedDB
+  // Hydrate cached guests for selected event from IndexedDB (never overwrite fresh server data)
   useEffect(() => {
     if (!eventoSeleccionadoClave) return;
+    const clave = eventoSeleccionadoClave;
+    if (invitadosClaveRef.current && invitadosClaveRef.current !== clave) {
+      serverSyncedKeysRef.current.delete(invitadosClaveRef.current);
+    }
+    if (
+      invitadosClaveRef.current === clave &&
+      serverSyncedKeysRef.current.has(clave)
+    ) {
+      return;
+    }
+    const syncVersionAtStart =
+      serverSyncVersionByClaveRef.current.get(clave) ?? 0;
     let live = true;
-    void idbGet<{ invitados?: EventoInvitadoRow[] }>(
+    void idbGet<{ invitados?: EventoInvitadoRow[]; updatedAt?: string }>(
       IDB_STORES.snapshots,
-      invitadosSnapshotId(eventoSeleccionadoClave),
+      invitadosSnapshotId(clave),
     )
       .then((snap) => {
-        if (live && Array.isArray(snap?.invitados)) {
+        if (!live) return;
+        if (
+          invitadosClaveRef.current === clave &&
+          serverSyncedKeysRef.current.has(clave)
+        ) {
+          return;
+        }
+        if (
+          (serverSyncVersionByClaveRef.current.get(clave) ?? 0) !==
+          syncVersionAtStart
+        ) {
+          return;
+        }
+        if (Array.isArray(snap?.invitados)) {
+          invitadosClaveRef.current = clave;
+          setInvitadosClave(clave);
           setInvitados(snap.invitados);
           setCached(true);
+          if (typeof snap.updatedAt === "string") {
+            setUltimaSyncIso((prev) => prev ?? snap.updatedAt ?? null);
+          }
         }
       })
       .catch(() => {});
@@ -458,6 +881,37 @@ export function EventosScreen({
       live = false;
     };
   }, [eventoSeleccionadoClave]);
+
+  // Persist fresh guests snapshot to IndexedDB outside pure state updaters
+  useEffect(() => {
+    if (
+      !eventoSeleccionadoClave ||
+      cached ||
+      invitadosClave !== eventoSeleccionadoClave ||
+      !serverSyncedKeysRef.current.has(eventoSeleccionadoClave) ||
+      pendingIds.size > 0
+    ) {
+      return;
+    }
+    const clave = eventoSeleccionadoClave;
+    const snapshotInvitados = invitados;
+    const updatedAt = ultimaSyncIso ?? new Date().toISOString();
+    const timer = window.setTimeout(() => {
+      void idbPut(IDB_STORES.snapshots, {
+        id: invitadosSnapshotId(clave),
+        invitados: snapshotInvitados,
+        updatedAt,
+      }).catch(() => {});
+    }, IDB_SNAPSHOT_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [
+    eventoSeleccionadoClave,
+    cached,
+    invitadosClave,
+    invitados,
+    ultimaSyncIso,
+    pendingIds.size,
+  ]);
 
   // Fetch on tab activation or reconnect
   useEffect(() => {
@@ -490,38 +944,72 @@ export function EventosScreen({
         }>
       ).detail;
       if (detail?.eliminado && detail.nombre_evento && detail.fecha_evento) {
+        const claveEliminada = claveEvento(
+          detail.nombre_evento,
+          detail.fecha_evento,
+        );
+        lastUpdatedAtByClaveRef.current.delete(claveEliminada);
+        serverSyncedKeysRef.current.delete(claveEliminada);
         const current = readSavedConfig(userId);
-        if (
+        const eraEventoActivo =
           current.nombreEvento === detail.nombre_evento &&
-          current.fechaEvento === detail.fecha_evento
-        ) {
+          current.fechaEvento === detail.fecha_evento;
+        if (eraEventoActivo) {
+          invitadosClaveRef.current = "";
+          setInvitadosClave("");
+          setInvitados([]);
+          setCached(false);
+          setUltimaSyncIso(null);
+          setLoadError("");
+          setBusqueda("");
+          setFiltro("todos");
           writeSavedConfig(userId, {
             ...current,
             nombreEvento: "",
             fechaEvento: "",
           });
-          setInvitados([]);
-          setBusqueda("");
-          setFiltro("todos");
         }
-        if (navigator.onLine) void cargarEventos();
+        if (navigator.onLine && (!eraEventoActivo || !activeRef.current)) {
+          void cargarEventos();
+        }
         return;
       }
       if (detail?.nombre_evento && detail?.fecha_evento) {
         const current = readSavedConfig(userId);
-        writeSavedConfig(userId, {
-          ...current,
-          nombreEvento: detail.nombre_evento,
-          fechaEvento: detail.fecha_evento,
-        });
+        const cambioEvento =
+          current.nombreEvento !== detail.nombre_evento ||
+          current.fechaEvento !== detail.fecha_evento;
+        if (cambioEvento) {
+          if (current.nombreEvento && current.fechaEvento) {
+            serverSyncedKeysRef.current.delete(
+              claveEvento(current.nombreEvento, current.fechaEvento),
+            );
+          }
+          invitadosClaveRef.current = "";
+          setInvitadosClave("");
+          setInvitados([]);
+          setCached(false);
+          setUltimaSyncIso(null);
+          setLoadError("");
+          setBusqueda("");
+          setFiltro("todos");
+          writeSavedConfig(userId, {
+            ...current,
+            nombreEvento: detail.nombre_evento,
+            fechaEvento: detail.fecha_evento,
+          });
+          return;
+        }
         setBusqueda("");
         setFiltro("todos");
+        if (navigator.onLine) {
+          void cargarEventos();
+          void cargarInvitados(detail.nombre_evento, detail.fecha_evento);
+        }
+        return;
       }
       if (navigator.onLine) {
         void cargarEventos();
-        if (detail?.nombre_evento && detail?.fecha_evento) {
-          void cargarInvitados(detail.nombre_evento, detail.fecha_evento);
-        }
       }
     };
     window.addEventListener("casitas:eventos-actualizados", onUpdated);
@@ -535,14 +1023,41 @@ export function EventosScreen({
     let cancelled = false;
     let channel: RealtimeChannel | null = null;
     let supabase: Awaited<ReturnType<typeof getBrowserSupabase>> | null = null;
+    let connecting = false;
+    let connectSeq = 0;
     let changeTimer: number | undefined;
     let retryTimer: number | undefined;
     let missedEvents = false;
 
+    const cleanupChannel = () => {
+      const deadChannel = channel;
+      const client = supabase;
+      channel = null;
+      realtimeConnectedRef.current = false;
+      setRealtimeLive(false);
+      if (deadChannel && client) {
+        void client.removeChannel(deadChannel).catch(() => {});
+      }
+    };
+
     const refreshFromRealtime = () => {
       const current = configRef.current;
       if (current.nombreEvento && current.fechaEvento) {
-        void cargarInvitados(current.nombreEvento, current.fechaEvento, true);
+        const clave = claveEvento(current.nombreEvento, current.fechaEvento);
+        const cursor = lastUpdatedAtByClaveRef.current.get(clave);
+        if (
+          pendingFullRefreshRef.current ||
+          !cursor ||
+          !serverSyncedKeysRef.current.has(clave)
+        ) {
+          pendingFullRefreshRef.current = false;
+          void cargarInvitados(current.nombreEvento, current.fechaEvento, true);
+        } else {
+          void sincronizarInvitadosIncremental(
+            current.nombreEvento,
+            current.fechaEvento,
+          );
+        }
       }
       if (
         !current.nombreEvento ||
@@ -554,51 +1069,91 @@ export function EventosScreen({
       }
     };
 
-    const onChange = () => {
+    const scheduleSync = () => {
       window.clearTimeout(changeTimer);
       changeTimer = window.setTimeout(refreshFromRealtime, REALTIME_DEBOUNCE_MS);
     };
 
-    const onVisible = () => {
-      if (document.visibilityState === "visible" && navigator.onLine) {
-        refreshFromRealtime();
+    const onBroadcast = (payload?: { payload?: { op?: unknown } }) => {
+      if (payload?.payload?.op === "DELETE") {
+        pendingFullRefreshRef.current = true;
       }
+      scheduleSync();
+    };
+
+    const scheduleReconnect = () => {
+      if (cancelled || !navigator.onLine) return;
+      window.clearTimeout(retryTimer);
+      retryTimer = window.setTimeout(() => {
+        retryTimer = undefined;
+        void connect();
+      }, REALTIME_RETRY_MS);
     };
 
     const connect = async () => {
+      if (cancelled || connecting || !navigator.onLine) return;
+      window.clearTimeout(retryTimer);
+      retryTimer = undefined;
+      connecting = true;
+      const mySeq = ++connectSeq;
+      cleanupChannel();
       try {
         const [client, topic] = await Promise.all([
           getBrowserSupabase(),
           fetchCanalEventos(),
         ]);
-        if (cancelled) return;
+        if (cancelled || mySeq !== connectSeq) return;
         if (!topic) {
-          setRealtimeLive(false);
-          retryTimer = window.setTimeout(() => void connect(), REALTIME_RETRY_MS);
+          scheduleReconnect();
           return;
         }
         supabase = client;
-        channel = client
+        const thisChannel = client
           .channel(topic, { config: { private: true } })
-          .on("broadcast", { event: "cambio" }, onChange)
-          .subscribe((status) => {
-            if (cancelled) return;
-            if (status === "SUBSCRIBED") {
-              setRealtimeLive(true);
-              if (missedEvents) {
-                missedEvents = false;
-                onChange();
-              }
-              return;
+          .on("broadcast", { event: "cambio" }, onBroadcast);
+        channel = thisChannel;
+        thisChannel.subscribe((status) => {
+          if (cancelled || mySeq !== connectSeq || channel !== thisChannel) return;
+          if (status === "SUBSCRIBED") {
+            realtimeConnectedRef.current = true;
+            setRealtimeLive(true);
+            if (missedEvents) {
+              missedEvents = false;
+              pendingFullRefreshRef.current = true;
+              scheduleSync();
             }
-            setRealtimeLive(false);
+            return;
+          }
+          if (
+            status === "CHANNEL_ERROR" ||
+            status === "TIMED_OUT" ||
+            status === "CLOSED"
+          ) {
             missedEvents = true;
-          });
+            cleanupChannel();
+            scheduleReconnect();
+          }
+        });
       } catch {
-        if (!cancelled) {
-          setRealtimeLive(false);
-          retryTimer = window.setTimeout(() => void connect(), REALTIME_RETRY_MS);
+        if (!cancelled && mySeq === connectSeq) {
+          cleanupChannel();
+          scheduleReconnect();
         }
+      } finally {
+        if (mySeq === connectSeq) {
+          connecting = false;
+        }
+      }
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        if (!realtimeConnectedRef.current) {
+          window.clearTimeout(retryTimer);
+          retryTimer = undefined;
+          void connect();
+        }
+        refreshFromRealtime();
       }
     };
 
@@ -606,24 +1161,43 @@ export function EventosScreen({
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
-      setRealtimeLive(false);
+      connectSeq += 1;
       window.clearTimeout(changeTimer);
       window.clearTimeout(retryTimer);
       document.removeEventListener("visibilitychange", onVisible);
-      if (channel && supabase) void supabase.removeChannel(channel);
+      cleanupChannel();
     };
-  }, [active, online, cargarEventos, cargarInvitados]);
+  }, [
+    active,
+    online,
+    cargarEventos,
+    cargarInvitados,
+    sincronizarInvitadosIncremental,
+  ]);
 
   const effectiveDraftEventoClave =
-    draftEventoClave || eventoSeleccionadoClave || eventos[0]?.clave || "";
+    draftEventoClave ||
+    eventoSeleccionadoClave ||
+    (eventos.length === 1 ? eventos[0].clave : "");
   const effectiveDraftIngreso: IngresoPorOpcion | "" =
     draftIngreso || config.ingresoPor;
 
   const abrirSelector = () => {
-    setDraftEventoClave(eventoSeleccionadoClave || eventos[0]?.clave || "");
+    setDraftEventoClave(
+      eventoSeleccionadoClave || (eventos.length === 1 ? eventos[0].clave : ""),
+    );
     setDraftIngreso(config.ingresoPor);
     setSelectorAbierto(true);
     if (online) void cargarEventos();
+  };
+
+  const abrirNuevoInvitado = (consultaInicial = "") => {
+    const prefill = clasificarBusquedaWalkIn(consultaInicial);
+    setNuevoNombre(prefill.nombre);
+    setNuevoId(prefill.id);
+    setNuevoPlaca(prefill.placa);
+    setNuevoError("");
+    setNuevoAbierto(true);
   };
 
   const aplicarSeleccion = () => {
@@ -637,27 +1211,40 @@ export function EventosScreen({
     const cambioEvento =
       nombreEvento !== config.nombreEvento || fechaEvento !== config.fechaEvento;
 
+    if (cambioEvento) {
+      if (eventoSeleccionadoClave) {
+        serverSyncedKeysRef.current.delete(eventoSeleccionadoClave);
+      }
+      invitadosClaveRef.current = "";
+      setInvitadosClave("");
+      setBusqueda("");
+      setFiltro("todos");
+      setInvitados([]);
+      setCached(false);
+      setUltimaSyncIso(null);
+      setLoadError("");
+    }
     writeSavedConfig(userId, {
       nombreEvento,
       fechaEvento,
       ingresoPor: ingresoLimpio,
     });
-    if (cambioEvento) {
-      setBusqueda("");
-      setFiltro("todos");
-      setInvitados([]);
-    }
     setSelectorAbierto(false);
-    if (online) void cargarInvitados(nombreEvento, fechaEvento);
+    if (!cambioEvento && online) {
+      void cargarInvitados(nombreEvento, fechaEvento);
+    }
   };
 
   const handleToggleIngreso = async (
     invitado: EventoInvitadoRow,
     confirmado = false,
   ) => {
-    if (pendingIds.has(invitado.id) || !config.ingresoPor) return;
+    if (pendingIdsRef.current.has(invitado.id) || !config.ingresoPor) return;
     if (!navigator.onLine) {
-      setError("Sin conexión. Conéctate para registrar el ingreso.");
+      showToast({
+        tone: "error",
+        message: "Sin conexión. Conéctate para registrar el ingreso.",
+      });
       return;
     }
     const yaAsistio = invitadoAsistio(invitado);
@@ -682,8 +1269,20 @@ export function EventosScreen({
           ingreso_por: null,
         };
 
-    setError("");
-    setPendingIds((prev) => new Set(prev).add(invitado.id));
+    if (nuevoEstado && busqueda.trim()) {
+      setBusqueda("");
+    }
+
+    let undoToastId: number | null = null;
+    if (nuevoEstado) {
+      undoToastId = showToast({
+        tone: "success",
+        message: `Ingresó ${invitado.nombre_invitado}`,
+        undoInvitado: optimista,
+      });
+    }
+
+    marcarPendiente(invitado.id);
     setInvitados((prev) =>
       prev.map((row) => (row.id === invitado.id ? optimista : row)),
     );
@@ -698,33 +1297,44 @@ export function EventosScreen({
         setInvitados((prev) =>
           prev.map((row) => (row.id === invitado.id ? previo : row)),
         );
-        setError(result.error);
+        showToast({ tone: "error", message: result.error });
         return;
       }
-      setInvitados((prev) => {
-        const updated = prev.map((row) =>
-          row.id === invitado.id ? result.invitado : row,
+      const actual = result.invitado;
+      const claveFila = claveEvento(actual.nombre_evento, actual.fecha_evento);
+      if (invitadosClaveRef.current === claveFila) {
+        setUltimaSyncIso(new Date().toISOString());
+      }
+      setInvitados((prev) =>
+        prev.map((row) => (row.id === invitado.id ? actual : row)),
+      );
+      if (result.yaRegistrado === true) {
+        showToast({
+          tone: "error",
+          message: mensajeYaRegistrado(actual),
+        });
+      } else if (nuevoEstado && undoToastId !== null) {
+        setToast((current) =>
+          current?.id === undoToastId
+            ? { ...current, undoInvitado: actual }
+            : current,
         );
-        if (eventoSeleccionadoClave) {
-          void idbPut(IDB_STORES.snapshots, {
-            id: invitadosSnapshotId(eventoSeleccionadoClave),
-            invitados: updated,
-            updatedAt: new Date().toISOString(),
-          }).catch(() => {});
-        }
-        return updated;
-      });
+      } else if (!nuevoEstado) {
+        showToast({
+          tone: "success",
+          message: `Se quitó el ingreso de ${actual.nombre_invitado}`,
+        });
+      }
     } catch {
       setInvitados((prev) =>
         prev.map((row) => (row.id === invitado.id ? previo : row)),
       );
-      setError("No se pudo confirmar el cambio. Revisa tu conexión.");
-    } finally {
-      setPendingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(invitado.id);
-        return next;
+      showToast({
+        tone: "error",
+        message: "No se pudo confirmar el cambio. Revisa tu conexión.",
       });
+    } finally {
+      liberarPendiente(invitado.id);
     }
   };
 
@@ -736,76 +1346,133 @@ export function EventosScreen({
     setEditIngresoPor(
       normalizarIngresoPor(invitado.ingreso_por) ?? config.ingresoPor,
     );
+    setMostrarEditarIdentidad(false);
+    setConfirmarAnularInline(false);
     setEditError("");
   };
 
+  const hayCambiosEdicion = useMemo(() => {
+    if (!editando) return false;
+    const nombreIgual = editNombre.trim() === editando.nombre_invitado.trim();
+    const idIgual = editIdInvitado.trim() === (editando.id_invitado ?? "").trim();
+    const placaIgual =
+      editPlaca.trim().toUpperCase() ===
+      (editando.placa ?? "").trim().toUpperCase();
+    const puestoOriginal =
+      normalizarIngresoPor(editando.ingreso_por) ?? config.ingresoPor;
+    const puestoIgual =
+      !invitadoAsistio(editando) || editIngresoPor === puestoOriginal;
+    return !(nombreIgual && idIgual && placaIgual && puestoIgual);
+  }, [
+    editando,
+    editNombre,
+    editIdInvitado,
+    editPlaca,
+    editIngresoPor,
+    config.ingresoPor,
+  ]);
+
   const guardarEdicion = async (marcarIngreso?: boolean) => {
-    if (!editando || savingEdit) return;
+    if (!editando || savingEdit || pendingIdsRef.current.has(editando.id)) return;
     if (!navigator.onLine) {
       setEditError("Sin conexión. Conéctate para guardar los cambios.");
       return;
     }
+    const targetId = editando.id;
     setSavingEdit(true);
     setEditError("");
+    marcarPendiente(targetId);
     try {
       const puestoActivo = editIngresoPor || config.ingresoPor;
-      let actualizado: EventoInvitadoRow = editando;
-      const editResult = await editarInvitadoEvento({
-        id: editando.id,
-        nombre_invitado: editNombre,
-        id_invitado: editIdInvitado,
-        placa: editPlaca,
-        ingreso_por:
-          invitadoAsistio(editando) && puestoActivo ? puestoActivo : undefined,
-      });
+      const editResult = await editarInvitadoEvento(
+        marcarIngreso === false
+          ? {
+              id: targetId,
+              marcar_ingreso: false,
+            }
+          : {
+              id: targetId,
+              nombre_invitado: editNombre,
+              id_invitado: editIdInvitado,
+              placa: editPlaca.trim().toUpperCase(),
+              ...(marcarIngreso === true
+                ? { marcar_ingreso: true, ingreso_por: puestoActivo }
+                : invitadoAsistio(editando) && puestoActivo
+                  ? { ingreso_por: puestoActivo }
+                  : {}),
+            },
+      );
       if (editResult.error !== null) {
         setEditError(editResult.error);
         return;
       }
-      actualizado = editResult.invitado;
-
-      if (marcarIngreso !== undefined) {
-        const toggleResult = await toggleIngresoInvitado({
-          id: editando.id,
-          asistio: marcarIngreso,
-          ingreso_por: puestoActivo,
-          placa: editPlaca,
-        });
-        if (toggleResult.error !== null) {
-          setEditError(toggleResult.error);
-          return;
-        }
-        actualizado = toggleResult.invitado;
+      const actualizado = editResult.invitado;
+      const claveFila = claveEvento(
+        actualizado.nombre_evento,
+        actualizado.fecha_evento,
+      );
+      if (invitadosClaveRef.current === claveFila) {
+        setUltimaSyncIso(new Date().toISOString());
       }
 
       setInvitados((prev) => {
-        const updated = ordenarInvitados(
-          prev.map((row) => (row.id === actualizado.id ? actualizado : row)),
-        );
-        if (eventoSeleccionadoClave) {
-          void idbPut(IDB_STORES.snapshots, {
-            id: invitadosSnapshotId(eventoSeleccionadoClave),
-            invitados: updated,
-            updatedAt: new Date().toISOString(),
-          }).catch(() => {});
-        }
-        return updated;
+        let nombreCambio = false;
+        const next = prev.map((row) => {
+          if (row.id !== actualizado.id) return row;
+          if (row.nombre_invitado !== actualizado.nombre_invitado) {
+            nombreCambio = true;
+          }
+          return actualizado;
+        });
+        return nombreCambio ? ordenarInvitados(next) : next;
       });
       setEditando(null);
+      setConfirmarAnularInline(false);
+
+      if (editResult.yaRegistrado === true) {
+        showToast({
+          tone: "error",
+          message: mensajeYaRegistrado(actualizado),
+        });
+      } else if (marcarIngreso === true) {
+        if (busqueda.trim()) setBusqueda("");
+        showToast({
+          tone: "success",
+          message: `Ingresó ${actualizado.nombre_invitado}`,
+          undoInvitado: actualizado,
+        });
+      } else if (marcarIngreso === false) {
+        showToast({
+          tone: "success",
+          message: `Se anuló el ingreso de ${actualizado.nombre_invitado}`,
+        });
+      } else {
+        showToast({
+          tone: "success",
+          message: `Cambios guardados`,
+        });
+      }
     } catch {
       setEditError("No se pudieron guardar los cambios.");
     } finally {
+      liberarPendiente(targetId);
       setSavingEdit(false);
     }
   };
 
-  const guardarNuevoInvitado = async () => {
-    if (savingNuevo || !config.nombreEvento || !config.fechaEvento) return;
+  const guardarNuevoInvitado = async (marcarIngreso: boolean) => {
+    if (savingNuevoMode !== null || !config.nombreEvento || !config.fechaEvento) {
+      return;
+    }
+    if (!nuevoNombre.trim()) {
+      setNuevoError("Escribe el nombre completo del invitado.");
+      return;
+    }
     if (!navigator.onLine) {
       setNuevoError("Sin conexión. Conéctate para agregar el invitado.");
       return;
     }
-    setSavingNuevo(true);
+    setSavingNuevoMode(marcarIngreso ? "ingresar" : "solo");
     setNuevoError("");
     try {
       const result = await agregarInvitadoAlEvento({
@@ -813,40 +1480,59 @@ export function EventosScreen({
         fecha_evento: config.fechaEvento,
         nombre_invitado: nuevoNombre,
         id_invitado: nuevoId,
-        placa: nuevoPlaca,
-        marcar_ingreso: nuevoMarcar,
+        placa: nuevoPlaca.trim().toUpperCase(),
+        marcar_ingreso: marcarIngreso,
         ingreso_por: config.ingresoPor,
       });
       if (result.error !== null) {
         setNuevoError(result.error);
         return;
       }
-      setInvitados((prev) => {
-        const updated = ordenarInvitados([...prev, result.invitado]);
-        if (eventoSeleccionadoClave) {
-          void idbPut(IDB_STORES.snapshots, {
-            id: invitadosSnapshotId(eventoSeleccionadoClave),
-            invitados: updated,
-            updatedAt: new Date().toISOString(),
-          }).catch(() => {});
-        }
-        return updated;
-      });
+      const nuevo = result.invitado;
+      const claveFila = claveEvento(nuevo.nombre_evento, nuevo.fecha_evento);
+      if (
+        invitadosClaveRef.current === claveFila ||
+        (!invitadosClaveRef.current && eventoSeleccionadoClave === claveFila)
+      ) {
+        invitadosClaveRef.current = claveFila;
+        setInvitadosClave(claveFila);
+        setUltimaSyncIso(new Date().toISOString());
+      }
+      setInvitados((prev) =>
+        prev.some((row) => row.id === nuevo.id)
+          ? prev
+          : ordenarInvitados([...prev, nuevo]),
+      );
+      setBusqueda("");
       setNuevoAbierto(false);
       setNuevoNombre("");
       setNuevoId("");
       setNuevoPlaca("");
-      setNuevoMarcar(true);
+      if (marcarIngreso) {
+        showToast({
+          tone: "success",
+          message: `Ingresó ${nuevo.nombre_invitado}`,
+          undoInvitado: nuevo,
+        });
+      } else {
+        showToast({
+          tone: "success",
+          message: `Se agregó a ${nuevo.nombre_invitado}`,
+        });
+      }
     } catch {
       setNuevoError("No se pudo agregar el invitado.");
     } finally {
-      setSavingNuevo(false);
+      setSavingNuevoMode(null);
     }
   };
 
   const invitadosActivos = useMemo(
-    () => (eventoSeleccionadoClave ? invitados : []),
-    [eventoSeleccionadoClave, invitados],
+    () =>
+      eventoSeleccionadoClave && invitadosClave === eventoSeleccionadoClave
+        ? invitados
+        : [],
+    [eventoSeleccionadoClave, invitadosClave, invitados],
   );
 
   const totalInvitados = invitadosActivos.length;
@@ -859,339 +1545,675 @@ export function EventosScreen({
     ? Math.round((asistieronCount / totalInvitados) * 100)
     : 0;
 
-  const filtrados = useMemo(() => {
-    return invitadosActivos.filter((item) => {
-      if (filtro === "pendientes" && invitadoAsistio(item)) return false;
-      if (filtro === "ingresaron" && !invitadoAsistio(item)) return false;
-      return coincideBusquedaInvitado(item, busqueda);
-    });
-  }, [invitadosActivos, filtro, busqueda]);
+  const busquedaLimpia = busqueda.trim();
+  const hayBusqueda = busquedaLimpia.length > 0;
 
-  const numeroOriginalPorId = useMemo(() => {
-    const map = new Map<string, number>();
-    invitadosActivos.forEach((item, index) => map.set(item.id, index + 1));
-    return map;
-  }, [invitadosActivos]);
+  // Global search across the entire event when searching; filtered list otherwise
+  const { listaPrincipal, listaIngresaronBusqueda, filtradosTotal } =
+    useMemo(() => {
+      if (hayBusqueda) {
+        const pendientesMatch: EventoInvitadoRow[] = [];
+        const ingresaronMatch: EventoInvitadoRow[] = [];
+        for (const item of invitadosActivos) {
+          if (!coincideBusquedaInvitado(item, busquedaLimpia)) continue;
+          if (invitadoAsistio(item)) {
+            ingresaronMatch.push(item);
+          } else {
+            pendientesMatch.push(item);
+          }
+        }
+        return {
+          listaPrincipal: pendientesMatch,
+          listaIngresaronBusqueda: ingresaronMatch,
+          filtradosTotal: pendientesMatch.length + ingresaronMatch.length,
+        };
+      }
+
+      const filtrados = invitadosActivos.filter((item) => {
+        if (filtro === "pendientes") return !invitadoAsistio(item);
+        if (filtro === "ingresaron") return invitadoAsistio(item);
+        return true;
+      });
+      return {
+        listaPrincipal: filtrados,
+        listaIngresaronBusqueda: [] as EventoInvitadoRow[],
+        filtradosTotal: filtrados.length,
+      };
+    }, [invitadosActivos, filtro, hayBusqueda, busquedaLimpia]);
+
+  const activeSegmentIndex =
+    filtro === "todos" ? "0" : filtro === "pendientes" ? "1" : "2";
+  const esEventoHoy = config.fechaEvento === hoyCR;
+  const syncTimeLabel = formatSyncTime(ultimaSyncIso);
+  const savingNuevo = savingNuevoMode !== null;
+  const esperandoPrimerCargaEvento =
+    Boolean(eventoSeleccionadoClave) &&
+    online &&
+    invitadosClave !== eventoSeleccionadoClave &&
+    !loadError;
+
+  const renderGuestRow = (invitado: EventoInvitadoRow) => {
+    const asistio = invitadoAsistio(invitado);
+    const busy = pendingIds.has(invitado.id);
+    const horaLabel = formatoHoraIngreso(invitado.hora_ingreso);
+    const puestoInvitado = normalizarIngresoPor(invitado.ingreso_por);
+    const puestoDiferente = Boolean(
+      asistio && invitado.ingreso_por && puestoInvitado !== config.ingresoPor,
+    );
+    const mostrarSublinea = Boolean(
+      (asistio && (horaLabel || puestoDiferente)) ||
+        invitado.id_invitado ||
+        invitado.placa,
+    );
+
+    return (
+      <li
+        key={invitado.id}
+        className={styles.guestRow}
+        data-checked={asistio ? "true" : undefined}
+      >
+        <button
+          type="button"
+          className={styles.guestMain}
+          onClick={() => abrirEdicion(invitado)}
+        >
+          <span className={styles.guestName}>{invitado.nombre_invitado}</span>
+          {mostrarSublinea && (
+            <span className={styles.guestMeta}>
+              {asistio && horaLabel && (
+                <span className={styles.checkedTime}>
+                  <Check size={13} strokeWidth={2.75} aria-hidden />
+                  {horaLabel}
+                </span>
+              )}
+              {puestoDiferente && (
+                <span className={styles.otherGate}>
+                  <MapPin size={11} aria-hidden />
+                  {invitado.ingreso_por}
+                </span>
+              )}
+              {invitado.id_invitado && (
+                <span className={styles.metaId}>{invitado.id_invitado}</span>
+              )}
+              {invitado.placa && (
+                <span className={styles.plateChip}>{invitado.placa}</span>
+              )}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={asistio}
+          aria-label={
+            asistio
+              ? `Quitar ingreso de ${invitado.nombre_invitado}`
+              : `Registrar ingreso de ${invitado.nombre_invitado}`
+          }
+          className={styles.checkToggle}
+          data-checked={asistio ? "true" : undefined}
+          disabled={busy}
+          onClick={() => void handleToggleIngreso(invitado)}
+        >
+          {busy ? (
+            <LoaderCircle size={20} className={styles.spin} aria-hidden />
+          ) : (
+            <Check
+              size={23}
+              strokeWidth={3}
+              className={styles.checkIcon}
+              aria-hidden
+            />
+          )}
+        </button>
+      </li>
+    );
+  };
+
+  const inlineNotice = !online
+    ? {
+        tone: "warn" as const,
+        text: "Sin conexión · Mostrando últimos datos guardados",
+      }
+    : loadError
+      ? { tone: "error" as const, text: loadError }
+      : cached && !loadingInvitados && totalInvitados > 0
+        ? {
+            tone: "warn" as const,
+            text: syncTimeLabel
+              ? `Datos guardados (${syncTimeLabel})`
+              : "Mostrando datos guardados",
+          }
+        : null;
 
   return (
     <section className={styles.screen} aria-label="Eventos">
-      <div className={styles.topBar}>
-        <div className={styles.heading}>
-          <p className={styles.eyebrow}>CONTROL DE INGRESO</p>
-          <h1>{configurado ? config.nombreEvento : "Eventos"}</h1>
-        </div>
-        <div className={styles.topActions}>
-          {configurado && (
-            <>
-              <button
-                type="button"
-                className={styles.iconBtn}
-                aria-label="Exportar lista de invitados"
-                disabled={totalInvitados === 0}
-                onClick={() => setExportarAbierto(true)}
-              >
-                <Download size={19} aria-hidden />
-              </button>
-              <button
-                type="button"
-                className={styles.iconBtn}
-                aria-label="Agregar invitado al evento"
-                onClick={() => {
-                  setNuevoNombre("");
-                  setNuevoId("");
-                  setNuevoPlaca("");
-                  setNuevoMarcar(true);
-                  setNuevoError("");
-                  setNuevoAbierto(true);
-                }}
-              >
-                <UserPlus size={19} aria-hidden />
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            className={styles.iconBtn}
-            aria-label="Actualizar eventos e invitados"
-            disabled={!online || loadingEventos || loadingInvitados}
-            onClick={() => {
-              void cargarEventos();
-              if (config.nombreEvento && config.fechaEvento) {
-                void cargarInvitados(config.nombreEvento, config.fechaEvento);
-              }
-            }}
-          >
-            <RefreshCw
-              size={19}
-              className={
-                loadingEventos || loadingInvitados ? styles.spin : undefined
-              }
-              aria-hidden
-            />
-          </button>
-        </div>
-      </div>
-
-      {error && (
-        <p className={styles.errorBanner} role="alert">
-          <TriangleAlert size={17} aria-hidden />
-          <span>{error}</span>
-        </p>
-      )}
-
       {!configurado ? (
-        <SelectorEventoForm
-          eventos={eventos}
-          loadingEventos={loadingEventos}
-          selectedEventoClave={effectiveDraftEventoClave}
-          onSelectEvento={setDraftEventoClave}
-          selectedIngreso={effectiveDraftIngreso}
-          onSelectIngreso={setDraftIngreso}
-          confirmLabel="Guardar y ver invitados"
-          onConfirm={aplicarSeleccion}
-          onOpenAgregarEvento={onOpenAgregarEvento}
-        />
+        <>
+          <div className={styles.header}>
+            <div className={styles.headerRow}>
+              <h1 className={styles.setupTitle}>Eventos</h1>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                aria-label="Actualizar eventos"
+                disabled={!online || loadingEventos}
+                onClick={() => void cargarEventos()}
+              >
+                <RefreshCw
+                  size={19}
+                  className={loadingEventos ? styles.spin : undefined}
+                  aria-hidden
+                />
+              </button>
+            </div>
+          </div>
+
+          {inlineNotice && (
+            <p
+              className={`${styles.noticeBar} ${
+                inlineNotice.tone === "error"
+                  ? styles.noticeError
+                  : styles.noticeWarn
+              }`}
+              role={inlineNotice.tone === "error" ? "alert" : "status"}
+            >
+              {inlineNotice.tone === "error" ? (
+                <TriangleAlert size={15} aria-hidden />
+              ) : (
+                <WifiOff size={15} aria-hidden />
+              )}
+              <span>{inlineNotice.text}</span>
+            </p>
+          )}
+
+          <SelectorEventoForm
+            eventos={eventos}
+            loadingEventos={loadingEventos}
+            hoyCR={hoyCR}
+            selectedEventoClave={effectiveDraftEventoClave}
+            onSelectEvento={setDraftEventoClave}
+            selectedIngreso={effectiveDraftIngreso}
+            onSelectIngreso={setDraftIngreso}
+            confirmLabel="Entrar a la lista"
+            onConfirm={aplicarSeleccion}
+            onOpenAgregarEvento={onOpenAgregarEvento}
+          />
+        </>
       ) : (
         <>
-          <div className={styles.contextBanner}>
-            <div className={styles.contextMeta}>
-              <span>{fechaTexto(config.fechaEvento)}</span>
-              <span className={styles.gateBadge}>
-                <MapPin size={13} aria-hidden />
-                {config.ingresoPor}
-              </span>
-            </div>
-            <button
-              type="button"
-              className={styles.changeBtn}
-              onClick={abrirSelector}
-            >
-              <SlidersHorizontal size={14} aria-hidden />
-              Cambiar
-            </button>
-          </div>
+          <header className={styles.header}>
+            <div className={styles.headerRow}>
+              <button
+                type="button"
+                className={styles.contextTrigger}
+                onClick={abrirSelector}
+                aria-label={`Cambiar evento o puesto. Activo: ${config.nombreEvento}, ${config.ingresoPor}`}
+              >
+                <span className={styles.contextCopy}>
+                  <h1>{config.nombreEvento}</h1>
+                  <span className={styles.contextSub}>
+                    {esEventoHoy ? (
+                      <span className={styles.todayInline}>Hoy</span>
+                    ) : (
+                      <span>{fechaCorta(config.fechaEvento, hoyCR)}</span>
+                    )}
+                    <span className={styles.subSep} aria-hidden>
+                      ·
+                    </span>
+                    <span className={styles.subGate}>
+                      <MapPin size={12} aria-hidden />
+                      {config.ingresoPor}
+                    </span>
+                    {online && realtimeLive && (
+                      <span
+                        className={styles.liveDot}
+                        aria-hidden
+                        title="Actualización en vivo"
+                      />
+                    )}
+                  </span>
+                </span>
+                <ChevronDown
+                  size={18}
+                  className={styles.contextChevron}
+                  aria-hidden
+                />
+              </button>
 
-          <div className={styles.statsCard}>
-            <div className={styles.statsRow}>
-              <span className={styles.statsPrimary}>
-                Asistieron: <strong>{asistieronCount}</strong> de {totalInvitados}
-              </span>
-              <span className={styles.statsSecondary}>
-                {busqueda.trim() || filtro !== "todos"
-                  ? `Coincidencias: ${filtrados.length} de ${totalInvitados}`
-                  : `${progreso}%`}
-              </span>
+              <div className={styles.topActions}>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  aria-label="Agregar invitado al evento"
+                  onClick={() => abrirNuevoInvitado()}
+                >
+                  <UserPlus size={19} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  aria-label="Más opciones"
+                  onClick={() => setOpcionesAbierto(true)}
+                >
+                  <MoreHorizontal size={19} aria-hidden />
+                </button>
+              </div>
             </div>
-            <div
-              className={styles.progressTrack}
-              role="progressbar"
-              aria-valuenow={progreso}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-label="Progreso de asistencia"
-            >
-              <div
-                className={styles.progressFill}
-                style={{ width: `${progreso}%` }}
+
+            <div className={styles.progressBlock}>
+              <div className={styles.progressMeta}>
+                <span>
+                  <strong className={styles.progressCount}>
+                    {asistieronCount}
+                  </strong>{" "}
+                  / {totalInvitados} ingresaron
+                </span>
+                <span className={styles.progressRight}>
+                  {hayBusqueda
+                    ? `${filtradosTotal} ${
+                        filtradosTotal === 1 ? "coincidencia" : "coincidencias"
+                      }`
+                    : `${progreso}%`}
+                </span>
+              </div>
+              <progress
+                className={styles.progressBar}
+                value={asistieronCount}
+                max={Math.max(1, totalInvitados)}
+                aria-label="Progreso de asistencia"
               />
             </div>
-          </div>
+          </header>
+
+          {inlineNotice && (
+            <p
+              className={`${styles.noticeBar} ${
+                inlineNotice.tone === "error"
+                  ? styles.noticeError
+                  : styles.noticeWarn
+              }`}
+              role={inlineNotice.tone === "error" ? "alert" : "status"}
+            >
+              {inlineNotice.tone === "error" ? (
+                <TriangleAlert size={15} aria-hidden />
+              ) : (
+                <WifiOff size={15} aria-hidden />
+              )}
+              <span>{inlineNotice.text}</span>
+            </p>
+          )}
 
           <div className={styles.searchSticky}>
-            <div className={styles.searchBox}>
+            <div
+              className={styles.searchBox}
+              onMouseDown={preserveKeyboardFocus}
+            >
               <Search size={18} aria-hidden />
               <input
+                ref={searchInputRef}
                 type="search"
                 inputMode="search"
+                enterKeyHint="search"
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}
-                placeholder="Buscar nombre, apellido, cédula o placa…"
-                aria-label="Buscar invitado sin importar tildes"
+                placeholder="Buscar nombre, cédula o placa"
+                aria-label="Buscar invitado por nombre, cédula o placa"
                 value={busqueda}
                 onChange={(event) => setBusqueda(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    event.currentTarget.blur();
+                  }
+                }}
               />
               {busqueda && (
                 <button
                   type="button"
                   className={styles.clearSearch}
                   aria-label="Limpiar búsqueda"
-                  onClick={() => setBusqueda("")}
+                  onClick={() => {
+                    setBusqueda("");
+                    searchInputRef.current?.focus();
+                  }}
                 >
-                  <X size={18} aria-hidden />
+                  <X size={16} aria-hidden />
                 </button>
               )}
-            </div>
-
-            <div
-              className={styles.filterRow}
-              role="group"
-              aria-label="Filtrar invitados"
-            >
-              <button
-                type="button"
-                className={styles.filterChip}
-                aria-pressed={filtro === "todos"}
-                onClick={() => setFiltro("todos")}
-              >
-                Todos ({totalInvitados})
-              </button>
-              <button
-                type="button"
-                className={styles.filterChip}
-                aria-pressed={filtro === "pendientes"}
-                onClick={() => setFiltro("pendientes")}
-              >
-                Pendientes ({pendientesCount})
-              </button>
-              <button
-                type="button"
-                className={styles.filterChip}
-                aria-pressed={filtro === "ingresaron"}
-                onClick={() => setFiltro("ingresaron")}
-              >
-                Ingresaron ({asistieronCount})
-              </button>
             </div>
           </div>
 
-          <p className={styles.statusLine} role="status">
-            {online && realtimeLive && <span className={styles.liveDot} aria-hidden />}
-            {loadingInvitados && !invitadosActivos.length
-              ? "Cargando invitados…"
-              : !online
-                ? "Sin conexión · Mostrando últimos datos guardados"
-                : cached
-                  ? "Últimos datos guardados"
-                  : realtimeLive
-                    ? "En vivo · Actualización automática"
-                    : "Lista actualizada"}
-          </p>
-
-          {loadingInvitados && !invitadosActivos.length ? (
+          {!hayBusqueda && (
             <div
-              className={styles.skeletonList}
+              className={styles.segmented}
+              role="group"
+              aria-label="Filtrar invitados"
+              data-active-index={activeSegmentIndex}
+            >
+              <span className={styles.segmentIndicator} aria-hidden />
+              <button
+                type="button"
+                className={styles.segmentBtn}
+                aria-pressed={filtro === "todos"}
+                onClick={() => setFiltro("todos")}
+              >
+                <span>Todos</span>
+                <span className={styles.segmentCount}>{totalInvitados}</span>
+              </button>
+              <button
+                type="button"
+                className={styles.segmentBtn}
+                aria-pressed={filtro === "pendientes"}
+                onClick={() => setFiltro("pendientes")}
+              >
+                <span>Pendientes</span>
+                <span className={styles.segmentCount}>{pendientesCount}</span>
+              </button>
+              <button
+                type="button"
+                className={styles.segmentBtn}
+                aria-pressed={filtro === "ingresaron"}
+                onClick={() => setFiltro("ingresaron")}
+              >
+                <span>Ingresaron</span>
+                <span className={styles.segmentCount}>{asistieronCount}</span>
+              </button>
+            </div>
+          )}
+
+          {(loadingInvitados || esperandoPrimerCargaEvento) &&
+          !invitadosActivos.length ? (
+            <div
+              className={styles.skeletonCard}
               aria-label="Cargando lista de invitados"
             >
-              <div className={styles.skeletonItem} />
-              <div className={styles.skeletonItem} />
-              <div className={styles.skeletonItem} />
-              <div className={styles.skeletonItem} />
+              {[0, 1, 2, 3, 4].map((index) => (
+                <div key={index} className={styles.skeletonRow}>
+                  <div className={styles.skeletonBody}>
+                    <div className={styles.skeletonLine} />
+                    <div className={styles.skeletonLineShort} />
+                  </div>
+                  <div className={styles.skeletonCheck} />
+                </div>
+              ))}
             </div>
-          ) : filtrados.length === 0 ? (
+          ) : totalInvitados === 0 ? (
             <div className={styles.emptyCard}>
               <span className={styles.emptyIcon} aria-hidden>
-                <CalendarCheck2 size={28} />
+                <CalendarCheck2 size={26} />
               </span>
-              <h2>
-                {totalInvitados === 0
-                  ? "Este evento no tiene invitados"
-                  : "Sin coincidencias"}
-              </h2>
+              <h2>Este evento no tiene invitados</h2>
               <p>
-                {totalInvitados === 0
-                  ? "Cambia de evento o agrega invitados desde Otros → Agregar evento."
-                  : "Prueba con otro nombre o apellido, o cambia el filtro activo."}
+                Agrega un invitado directamente o cambia a otro evento activo.
               </p>
-              {busqueda && (
+              <div className={styles.emptyActions}>
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  onClick={() => abrirNuevoInvitado()}
+                >
+                  <UserPlus size={18} aria-hidden />
+                  Agregar invitado
+                </button>
                 <button
                   type="button"
                   className={styles.secondaryBtn}
-                  onClick={() => {
-                    setBusqueda("");
-                    setFiltro("todos");
-                  }}
+                  onClick={abrirSelector}
                 >
-                  Limpiar búsqueda
+                  Cambiar evento
                 </button>
-              )}
+              </div>
+            </div>
+          ) : filtradosTotal === 0 ? (
+            <div className={styles.emptyCard}>
+              <span className={styles.emptyIcon} aria-hidden>
+                <Search size={24} />
+              </span>
+              <h2>
+                {hayBusqueda
+                  ? "Sin coincidencias"
+                  : filtro === "pendientes"
+                    ? "Todos los invitados ingresaron"
+                    : "Aún no hay ingresos"}
+              </h2>
+              <p>
+                {hayBusqueda
+                  ? `No encontramos «${busquedaLimpia}» en la lista de este evento.`
+                  : filtro === "pendientes"
+                    ? "Ya se registró el ingreso de toda la lista."
+                    : "Marca el check a la derecha de cada persona cuando llegue al portón."}
+              </p>
+              <div className={styles.emptyActions}>
+                {hayBusqueda ? (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.primaryBtn}
+                      onClick={() => abrirNuevoInvitado(busquedaLimpia)}
+                    >
+                      <UserPlus size={18} aria-hidden />
+                      Agregar «{busquedaLimpia}» e ingresar
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      onClick={() => {
+                        setBusqueda("");
+                        searchInputRef.current?.focus();
+                      }}
+                    >
+                      Limpiar búsqueda
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    onClick={() => setFiltro("todos")}
+                  >
+                    Ver todos ({totalInvitados})
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
-            <ul className={styles.guestList}>
-              {filtrados.map((invitado) => {
-                const asistio = invitadoAsistio(invitado);
-                const busy = pendingIds.has(invitado.id);
-                const num = numeroOriginalPorId.get(invitado.id) ?? 0;
-                const horaLabel = formatoHoraIngreso(invitado.hora_ingreso);
+            <div className={styles.listGroup}>
+              {listaPrincipal.length > 0 && (
+                <ul className={styles.list}>
+                  {listaPrincipal.map(renderGuestRow)}
+                </ul>
+              )}
 
-                return (
-                  <li
-                    key={invitado.id}
-                    className={styles.guestCard}
-                    data-checked={asistio ? "true" : undefined}
-                  >
-                    <button
-                      type="button"
-                      className={styles.guestMain}
-                      onClick={() => abrirEdicion(invitado)}
-                    >
-                      <span className={styles.guestNameRow}>
-                        <span className={styles.guestNum}>{num}</span>
-                        <span className={styles.guestName}>
-                          {invitado.nombre_invitado}
-                        </span>
-                      </span>
-                      {(asistio || invitado.id_invitado || invitado.placa) && (
-                        <span className={styles.guestMeta}>
-                          {asistio && horaLabel && (
-                            <span className={styles.timePill}>
-                              <Clock size={12} aria-hidden />
-                              {horaLabel}
-                            </span>
-                          )}
-                          {asistio && invitado.ingreso_por && (
-                            <span className={styles.metaTag}>
-                              <MapPin size={11} aria-hidden />
-                              {invitado.ingreso_por}
-                            </span>
-                          )}
-                          {invitado.placa && (
-                            <span className={styles.metaTag}>
-                              <Car size={11} aria-hidden />
-                              {invitado.placa}
-                            </span>
-                          )}
-                          {invitado.id_invitado && (
-                            <span className={styles.metaTag}>
-                              <IdCard size={11} aria-hidden />
-                              {invitado.id_invitado}
-                            </span>
-                          )}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-checked={asistio}
-                      aria-label={
-                        asistio
-                          ? `Quitar ingreso de ${invitado.nombre_invitado}`
-                          : `Registrar ingreso de ${invitado.nombre_invitado}`
-                      }
-                      className={styles.checkToggle}
-                      data-checked={asistio ? "true" : undefined}
-                      disabled={busy}
-                      onClick={() => void handleToggleIngreso(invitado)}
-                    >
-                      {busy ? (
-                        <LoaderCircle
-                          size={20}
-                          className={styles.spin}
-                          aria-hidden
-                        />
-                      ) : (
-                        <Check size={24} strokeWidth={3} aria-hidden />
-                      )}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+              {hayBusqueda && listaIngresaronBusqueda.length > 0 && (
+                <>
+                  <p className={styles.listSectionHeading}>
+                    Ya ingresaron ({listaIngresaronBusqueda.length})
+                  </p>
+                  <ul className={styles.list}>
+                    {listaIngresaronBusqueda.map(renderGuestRow)}
+                  </ul>
+                </>
+              )}
+            </div>
           )}
         </>
       )}
+
+      {/* Floating Bottom Toast */}
+      {active && toast && (
+        <div
+          className={`${styles.toast} ${
+            toast.tone === "error" ? styles.toastError : ""
+          }`}
+          role={toast.tone === "error" ? "alert" : "status"}
+          aria-live={toast.tone === "error" ? "assertive" : "polite"}
+        >
+          <span className={styles.toastMessage}>{toast.message}</span>
+          {toast.undoInvitado && (
+            <button
+              type="button"
+              className={styles.toastAction}
+              disabled={pendingIds.has(toast.undoInvitado.id)}
+              onClick={() => {
+                const objetivo = toast.undoInvitado;
+                dismissToast();
+                if (objetivo) void handleToggleIngreso(objetivo, true);
+              }}
+            >
+              Deshacer
+            </button>
+          )}
+          {toast.tone === "error" && (
+            <button
+              type="button"
+              className={styles.toastClose}
+              aria-label="Cerrar aviso"
+              onClick={dismissToast}
+            >
+              <X size={18} aria-hidden />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Options Sheet ("⋯") */}
+      <BottomSheet
+        open={opcionesAbierto}
+        onClose={() => setOpcionesAbierto(false)}
+        title="Opciones"
+        swipeToClose
+      >
+        <div className={styles.sheetStack}>
+          <div className={styles.optionsList}>
+            <button
+              type="button"
+              className={styles.optionItem}
+              onClick={() => {
+                setOpcionesAbierto(false);
+                abrirSelector();
+              }}
+            >
+              <span className={styles.optionIcon} aria-hidden>
+                <SlidersHorizontal size={18} />
+              </span>
+              <span className={styles.optionText}>
+                <strong>Cambiar evento o puesto</strong>
+                <span className={styles.optionMeta}>
+                  {config.nombreEvento} · {config.ingresoPor}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={styles.optionItem}
+              disabled={!config.nombreEvento || !config.fechaEvento}
+              onClick={() => {
+                setOpcionesAbierto(false);
+                setCompartirAbierto(true);
+              }}
+            >
+              <span className={styles.optionIcon} aria-hidden>
+                <Share2 size={18} />
+              </span>
+              <span className={styles.optionText}>
+                <strong>Compartir vista en vivo</strong>
+                <span className={styles.optionMeta}>
+                  {!online
+                    ? "Sin conexión"
+                    : "Enlace de solo lectura en tiempo real"}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={styles.optionItem}
+              disabled={totalInvitados === 0}
+              onClick={() => {
+                setOpcionesAbierto(false);
+                setExportarAbierto(true);
+              }}
+            >
+              <span className={styles.optionIcon} aria-hidden>
+                <Download size={18} />
+              </span>
+              <span className={styles.optionText}>
+                <strong>Exportar a Google Sheets</strong>
+                <span className={styles.optionMeta}>
+                  {totalInvitados === 0
+                    ? "Sin invitados para exportar"
+                    : `${totalInvitados} ${
+                        totalInvitados === 1 ? "invitado" : "invitados"
+                      }`}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={styles.optionItem}
+              disabled={!online || loadingEventos || loadingInvitados}
+              onClick={() => {
+                setOpcionesAbierto(false);
+                void cargarEventos();
+                if (config.nombreEvento && config.fechaEvento) {
+                  void cargarInvitados(config.nombreEvento, config.fechaEvento);
+                }
+              }}
+            >
+              <span className={styles.optionIcon} aria-hidden>
+                <RefreshCw
+                  size={18}
+                  className={
+                    loadingEventos || loadingInvitados ? styles.spin : undefined
+                  }
+                />
+              </span>
+              <span className={styles.optionText}>
+                <strong>Actualizar lista</strong>
+                <span className={styles.optionMeta}>
+                  {!online
+                    ? "Sin conexión"
+                    : loadingInvitados
+                      ? "Actualizando…"
+                      : "Sincronizar con el servidor"}
+                </span>
+              </span>
+            </button>
+          </div>
+
+          <div className={styles.optionsFooter}>
+            {online && realtimeLive && (
+              <span className={styles.liveDot} aria-hidden />
+            )}
+            <span>
+              {!online
+                ? syncTimeLabel
+                  ? `Sin conexión · Guardado ${syncTimeLabel}`
+                  : "Sin conexión"
+                : loadError
+                  ? "No se pudo sincronizar"
+                  : cached
+                    ? syncTimeLabel
+                      ? `Datos guardados · ${syncTimeLabel}`
+                      : "Mostrando datos guardados"
+                    : !ultimaSyncIso && invitadosClave !== eventoSeleccionadoClave
+                      ? "Sin sincronizar"
+                      : realtimeLive
+                        ? syncTimeLabel
+                          ? `En vivo · Actualizado ${syncTimeLabel}`
+                          : "En vivo"
+                        : syncTimeLabel
+                          ? `Actualizado ${syncTimeLabel}`
+                          : "Lista actualizada"}
+            </span>
+          </div>
+        </div>
+      </BottomSheet>
 
       {/* Sheet to switch Event / Entry Gate */}
       <BottomSheet
@@ -1203,11 +2225,12 @@ export function EventosScreen({
         <SelectorEventoForm
           eventos={eventos}
           loadingEventos={loadingEventos}
+          hoyCR={hoyCR}
           selectedEventoClave={effectiveDraftEventoClave}
           onSelectEvento={setDraftEventoClave}
           selectedIngreso={effectiveDraftIngreso}
           onSelectIngreso={setDraftIngreso}
-          confirmLabel="Aplicar selección"
+          confirmLabel="Listo"
           onConfirm={aplicarSeleccion}
           onOpenAgregarEvento={
             onOpenAgregarEvento
@@ -1220,72 +2243,110 @@ export function EventosScreen({
         />
       </BottomSheet>
 
-      {/* Sheet to view / edit guest details (placa, cédula, puesto, check-in) */}
+      {/* Sheet to view / edit guest details */}
       <BottomSheet
         open={editando !== null}
         onClose={() => {
-          if (!savingEdit) setEditando(null);
+          if (!savingEdit) {
+            setEditando(null);
+            setConfirmarAnularInline(false);
+          }
         }}
-        title="Detalle del invitado"
+        title={editando?.nombre_invitado ?? "Detalle del invitado"}
         swipeToClose
       >
         {editando && (
           <div className={styles.sheetStack}>
-            <div
-              className={styles.sheetInfoBox}
-              data-checked={invitadoAsistio(editando) ? "true" : undefined}
-            >
-              <strong>
-                {invitadoAsistio(editando)
-                  ? "Ingreso registrado"
-                  : "Pendiente de ingreso"}
-              </strong>
-              <span>
-                {invitadoAsistio(editando)
-                  ? `${editando.fecha_ingreso ? fechaTexto(editando.fecha_ingreso) : ""} · ${formatoHoraIngreso(editando.hora_ingreso)}`
-                  : `Tu puesto activo: ${config.ingresoPor}`}
-              </span>
+            <div className={styles.verifyCard}>
+              <div
+                className={styles.verifyStatus}
+                data-checked={invitadoAsistio(editando) ? "true" : undefined}
+              >
+                <strong>
+                  {invitadoAsistio(editando)
+                    ? "Ingreso registrado"
+                    : "Pendiente de ingreso"}
+                </strong>
+                <span>
+                  {invitadoAsistio(editando)
+                    ? `${formatoHoraIngreso(editando.hora_ingreso)}${
+                        editando.ingreso_por ? ` · ${editando.ingreso_por}` : ""
+                      }`
+                    : config.ingresoPor}
+                </span>
+              </div>
+
+              <div className={styles.verifyFacts}>
+                <div className={styles.verifyFact}>
+                  <span>Nombre</span>
+                  <strong>{editando.nombre_invitado}</strong>
+                </div>
+                <div className={styles.verifyFact}>
+                  <span>Cédula</span>
+                  <strong>{editando.id_invitado || "Sin cédula"}</strong>
+                </div>
+              </div>
             </div>
 
             <label className={styles.sheetField}>
               <span>Placa de vehículo</span>
               <input
                 type="text"
-                className={styles.textInput}
+                className={`${styles.textInput} ${styles.plateInput}`}
                 placeholder="Ej. ABC-123"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
                 maxLength={32}
                 value={editPlaca}
                 disabled={savingEdit}
-                onChange={(event) =>
-                  setEditPlaca(event.target.value.toUpperCase())
-                }
+                onChange={(event) => setEditPlaca(event.target.value)}
               />
             </label>
 
-            <label className={styles.sheetField}>
-              <span>Nombre completo</span>
-              <input
-                type="text"
-                className={styles.textInput}
-                maxLength={200}
-                value={editNombre}
-                disabled={savingEdit}
-                onChange={(event) => setEditNombre(event.target.value)}
+            <button
+              type="button"
+              className={styles.identityToggle}
+              aria-expanded={mostrarEditarIdentidad}
+              disabled={savingEdit}
+              onClick={() => setMostrarEditarIdentidad((prev) => !prev)}
+            >
+              <span>Editar nombre o cédula</span>
+              <ChevronDown
+                size={16}
+                className={styles.identityChevron}
+                aria-hidden
               />
-            </label>
+            </button>
 
-            <label className={styles.sheetField}>
-              <span>Cédula (opcional)</span>
-              <input
-                type="text"
-                className={styles.textInput}
-                placeholder="Sin cédula"
-                maxLength={80}
-                value={editIdInvitado}
-                disabled={savingEdit}
-                onChange={(event) => setEditIdInvitado(event.target.value)}
-              />
-            </label>
+            {mostrarEditarIdentidad && (
+              <>
+                <label className={styles.sheetField}>
+                  <span>Nombre completo</span>
+                  <input
+                    type="text"
+                    className={styles.textInput}
+                    maxLength={200}
+                    value={editNombre}
+                    disabled={savingEdit}
+                    onChange={(event) => setEditNombre(event.target.value)}
+                  />
+                </label>
+
+                <label className={styles.sheetField}>
+                  <span>Cédula (opcional)</span>
+                  <input
+                    type="text"
+                    className={styles.textInput}
+                    placeholder="Sin cédula"
+                    maxLength={80}
+                    value={editIdInvitado}
+                    disabled={savingEdit}
+                    onChange={(event) => setEditIdInvitado(event.target.value)}
+                  />
+                </label>
+              </>
+            )}
 
             {invitadoAsistio(editando) && (
               <div className={styles.sheetField}>
@@ -1318,11 +2379,7 @@ export function EventosScreen({
             )}
 
             {editError && (
-              <p
-                className={styles.errorBanner}
-                role="alert"
-                style={{ marginTop: 0 }}
-              >
+              <p className={styles.sheetError} role="alert">
                 <TriangleAlert size={16} aria-hidden />
                 <span>{editError}</span>
               </p>
@@ -1330,65 +2387,103 @@ export function EventosScreen({
 
             <div className={styles.sheetActions}>
               {!invitadoAsistio(editando) ? (
-                <button
-                  type="button"
-                  className={styles.primaryBtn}
-                  disabled={savingEdit || !editNombre.trim()}
-                  onClick={() => void guardarEdicion(true)}
-                >
-                  {savingEdit ? (
-                    <LoaderCircle
-                      size={18}
-                      className={styles.spin}
-                      aria-hidden
-                    />
-                  ) : (
-                    <Check size={19} aria-hidden />
-                  )}
-                  Guardar y marcar ingreso
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className={styles.primaryBtn}
-                  disabled={savingEdit || !editNombre.trim()}
-                  onClick={() => void guardarEdicion()}
-                >
-                  {savingEdit ? (
-                    <LoaderCircle
-                      size={18}
-                      className={styles.spin}
-                      aria-hidden
-                    />
-                  ) : (
-                    <Check size={19} aria-hidden />
-                  )}
-                  Guardar cambios
-                </button>
-              )}
+                <>
+                  <button
+                    type="button"
+                    className={styles.primaryBtn}
+                    disabled={savingEdit || !editNombre.trim()}
+                    onClick={() => void guardarEdicion(true)}
+                  >
+                    {savingEdit ? (
+                      <LoaderCircle
+                        size={18}
+                        className={styles.spin}
+                        aria-hidden
+                      />
+                    ) : (
+                      <Check size={19} aria-hidden />
+                    )}
+                    {hayCambiosEdicion
+                      ? "Guardar y dar ingreso"
+                      : "Dar ingreso"}
+                  </button>
 
-              {!invitadoAsistio(editando) ? (
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  disabled={savingEdit || !editNombre.trim()}
-                  onClick={() => void guardarEdicion()}
-                >
-                  Solo guardar datos
-                </button>
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    disabled={
+                      savingEdit || !editNombre.trim() || !hayCambiosEdicion
+                    }
+                    onClick={() => void guardarEdicion()}
+                  >
+                    Guardar cambios
+                  </button>
+                </>
               ) : (
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  disabled={savingEdit}
-                  onClick={() => {
-                    const objetivo = editando;
-                    setEditando(null);
-                    setConfirmarDesmarcar(objetivo);
-                  }}
-                >
-                  Quitar check de ingreso
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className={styles.primaryBtn}
+                    disabled={
+                      savingEdit || !editNombre.trim() || !hayCambiosEdicion
+                    }
+                    onClick={() => void guardarEdicion()}
+                  >
+                    {savingEdit ? (
+                      <LoaderCircle
+                        size={18}
+                        className={styles.spin}
+                        aria-hidden
+                      />
+                    ) : (
+                      <Check size={19} aria-hidden />
+                    )}
+                    Guardar cambios
+                  </button>
+
+                  {!confirmarAnularInline ? (
+                    <button
+                      type="button"
+                      className={styles.ghostDangerBtn}
+                      disabled={savingEdit}
+                      onClick={() => setConfirmarAnularInline(true)}
+                    >
+                      Anular ingreso
+                    </button>
+                  ) : (
+                    <div className={styles.inlineConfirm} role="alert">
+                      <p>
+                        ¿Anular el ingreso de {editando.nombre_invitado}? Se
+                        borrará la hora y el puesto registrados.
+                      </p>
+                      <div className={styles.inlineConfirmActions}>
+                        <button
+                          type="button"
+                          className={styles.dangerBtn}
+                          disabled={savingEdit}
+                          onClick={() => void guardarEdicion(false)}
+                        >
+                          {savingEdit && (
+                            <LoaderCircle
+                              size={18}
+                              className={styles.spin}
+                              aria-hidden
+                            />
+                          )}
+                          Sí, anular ingreso
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.secondaryBtn}
+                          disabled={savingEdit}
+                          onClick={() => setConfirmarAnularInline(false)}
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -1408,7 +2503,7 @@ export function EventosScreen({
           className={styles.sheetStack}
           onSubmit={(event) => {
             event.preventDefault();
-            void guardarNuevoInvitado();
+            void guardarNuevoInvitado(true);
           }}
         >
           <label className={styles.sheetField}>
@@ -1442,58 +2537,59 @@ export function EventosScreen({
             <span>Placa (opcional)</span>
             <input
               type="text"
-              className={styles.textInput}
+              className={`${styles.textInput} ${styles.plateInput}`}
               placeholder="Ej. ABC-123"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
               maxLength={32}
               value={nuevoPlaca}
               disabled={savingNuevo}
-              onChange={(event) =>
-                setNuevoPlaca(event.target.value.toUpperCase())
-              }
+              onChange={(event) => setNuevoPlaca(event.target.value)}
             />
-          </label>
-
-          <label className={styles.sheetCheckbox}>
-            <input
-              type="checkbox"
-              checked={nuevoMarcar}
-              disabled={savingNuevo}
-              onChange={(event) => setNuevoMarcar(event.target.checked)}
-            />
-            <span>Marcar ingreso ahora ({config.ingresoPor})</span>
           </label>
 
           {nuevoError && (
-            <p
-              className={styles.errorBanner}
-              role="alert"
-              style={{ marginTop: 0 }}
-            >
+            <p className={styles.sheetError} role="alert">
               <TriangleAlert size={16} aria-hidden />
               <span>{nuevoError}</span>
             </p>
           )}
 
-          <button
-            type="submit"
-            className={styles.primaryBtn}
-            disabled={savingNuevo || !nuevoNombre.trim()}
-          >
-            {savingNuevo ? (
-              <LoaderCircle size={18} className={styles.spin} aria-hidden />
-            ) : (
-              <UserPlus size={18} aria-hidden />
-            )}
-            Agregar invitado
-          </button>
+          <div className={styles.sheetActions}>
+            <button
+              type="submit"
+              className={styles.primaryBtn}
+              disabled={savingNuevo || !nuevoNombre.trim()}
+            >
+              {savingNuevoMode === "ingresar" ? (
+                <LoaderCircle size={18} className={styles.spin} aria-hidden />
+              ) : (
+                <UserPlus size={18} aria-hidden />
+              )}
+              Agregar y dar ingreso
+            </button>
+
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              disabled={savingNuevo || !nuevoNombre.trim()}
+              onClick={() => void guardarNuevoInvitado(false)}
+            >
+              {savingNuevoMode === "solo" && (
+                <LoaderCircle size={16} className={styles.spin} aria-hidden />
+              )}
+              Solo agregar a la lista
+            </button>
+          </div>
         </form>
       </BottomSheet>
 
-      {/* Confirmation sheet before unchecking an already checked-in guest */}
+      {/* Confirmation sheet before unchecking directly from the list */}
       <BottomSheet
         open={confirmarDesmarcar !== null}
         onClose={() => setConfirmarDesmarcar(null)}
-        title="Ingreso ya registrado"
+        title="¿Quitar ingreso?"
         swipeToClose
       >
         {confirmarDesmarcar && (
@@ -1504,7 +2600,7 @@ export function EventosScreen({
                 <span>{confirmarDesmarcar.nombre_invitado}</span>
               </div>
               <p className={styles.warningDetail}>
-                Esta entrada ya había sido registrada
+                Ingreso registrado
                 {confirmarDesmarcar.hora_ingreso
                   ? ` a las ${formatoHoraIngreso(confirmarDesmarcar.hora_ingreso)}`
                   : ""}
@@ -1512,15 +2608,15 @@ export function EventosScreen({
                   ? ` en ${confirmarDesmarcar.ingreso_por}`
                   : ""}
                 {confirmarDesmarcar.fecha_ingreso
-                  ? ` (${fechaTexto(confirmarDesmarcar.fecha_ingreso)})`
+                  ? ` (${fechaTexto(confirmarDesmarcar.fecha_ingreso, hoyCR)})`
                   : ""}
                 .
               </p>
             </div>
 
             <p className={styles.warningCopy}>
-              ¿Deseas quitar este ingreso? Si confirmas, se borrará la hora y el
-              puesto registrados para este invitado.
+              Si confirmas, se borrará la hora y el puesto registrados para este
+              invitado.
             </p>
 
             <div className={styles.sheetActions}>
@@ -1529,7 +2625,7 @@ export function EventosScreen({
                 className={styles.secondaryBtn}
                 onClick={() => setConfirmarDesmarcar(null)}
               >
-                No, mantener ingreso
+                Mantener ingreso
               </button>
               <button
                 type="button"
@@ -1547,14 +2643,25 @@ export function EventosScreen({
         )}
       </BottomSheet>
 
-      <EventosExportSheet
-        open={exportarAbierto}
-        onClose={() => setExportarAbierto(false)}
-        nombreEvento={config.nombreEvento}
-        fechaEvento={config.fechaEvento}
-        invitados={invitadosActivos}
-        alcanceInicial={filtro}
-      />
+      {exportarAbierto && (
+        <EventosExportSheet
+          open={exportarAbierto}
+          onClose={() => setExportarAbierto(false)}
+          nombreEvento={config.nombreEvento}
+          fechaEvento={config.fechaEvento}
+          invitados={invitadosActivos}
+          alcanceInicial={filtro}
+        />
+      )}
+
+      {compartirAbierto && (
+        <EventosShareSheet
+          open={compartirAbierto}
+          onClose={() => setCompartirAbierto(false)}
+          nombreEvento={config.nombreEvento}
+          fechaEvento={config.fechaEvento}
+        />
+      )}
     </section>
   );
 }

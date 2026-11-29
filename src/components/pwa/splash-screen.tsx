@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { usePathname } from "next/navigation";
 import { SPLASH_BOOT_SCRIPT } from "@/lib/splash-screen";
 
 const HOLD_MS: Record<string, number> = { android: 650, compact: 420 };
@@ -77,11 +78,17 @@ async function leave(overlay: HTMLElement) {
 }
 
 export function SplashScreen() {
+  const pathname = usePathname();
+  const isPublicViewer = Boolean(pathname?.startsWith("/ver/"));
   const active = useSyncExternalStore(subscribe, isActive, isActiveOnServer);
   const [done, setDone] = useState(false);
   const overlayRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (isPublicViewer) {
+      delete document.documentElement.dataset.splash;
+      return;
+    }
     const mode = splashMode();
     const overlay = overlayRef.current;
     if (!mode || !overlay) return;
@@ -112,7 +119,9 @@ export function SplashScreen() {
       cancelled = true;
       observer?.disconnect();
     };
-  }, []);
+  }, [isPublicViewer]);
+
+  if (isPublicViewer) return null;
 
   return (
     <>

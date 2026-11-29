@@ -255,7 +255,7 @@ export function EventosExportSheet({
           </div>
           <span className={styles.countBadge}>
             {listaExportar.length}{" "}
-            {listaExportar.length === 1 ? "fila" : "filas"}
+            {listaExportar.length === 1 ? "invitado" : "invitados"}
           </span>
         </div>
 
@@ -312,9 +312,7 @@ export function EventosExportSheet({
             </span>
             <div className={styles.optionCopy}>
               <h3>Google Sheets</h3>
-              <p>
-                Hoja lista con acentos correctos, encabezado y columnas ordenadas.
-              </p>
+              <p>Listo para abrir en Google Sheets.</p>
             </div>
           </div>
 

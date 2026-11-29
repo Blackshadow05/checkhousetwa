@@ -1,12 +1,14 @@
 "use server";
 
 import { createPrivateSession } from "@/lib/auth/session";
+import { desactivarEnlacesEvento } from "@/lib/db/eventos-enlaces";
 import {
   actualizarDatosInvitado,
   actualizarIngresoInvitado,
   eliminarInvitadosPorEvento,
   getEventosResumen,
   getInvitadosPorEvento,
+  getInvitadosPorEventoDesde,
   insertarInvitadoIndividual,
   insertarInvitadosEvento,
 } from "@/lib/db/eventos-invitados";
@@ -80,6 +82,39 @@ export async function fetchInvitadosEvento(
   }
 }
 
+export async function fetchInvitadosEventoDesde(
+  nombreEvento: unknown,
+  fechaEvento: unknown,
+  desdeIso: unknown,
+): Promise<{ invitados: EventoInvitadoRow[]; error: string | null }> {
+  try {
+    const session = await createPrivateSession();
+    if (!session) {
+      return { invitados: [], error: "Inicia sesión para consultar los invitados." };
+    }
+    const nombre = limpiarTexto(nombreEvento, EVENTO_NOMBRE_MAX);
+    if (!nombre || !fechaEventoValida(fechaEvento)) {
+      return { invitados: [], error: "Selecciona un evento válido." };
+    }
+    const desde = typeof desdeIso === "string" ? desdeIso.trim() : "";
+    if (!desde || Number.isNaN(Date.parse(desde))) {
+      return { invitados: [], error: "Marca de sincronización no válida." };
+    }
+    const invitados = await getInvitadosPorEventoDesde(
+      session.client,
+      nombre,
+      fechaEvento,
+      desde,
+    );
+    return { invitados, error: null };
+  } catch {
+    return {
+      invitados: [],
+      error: "No pudimos actualizar la lista de invitados.",
+    };
+  }
+}
+
 export async function guardarInvitadosEvento(input: {
   nombre_evento: unknown;
   fecha_evento: unknown;
@@ -128,7 +163,9 @@ export async function toggleIngresoInvitado(input: {
   asistio: unknown;
   ingreso_por: unknown;
   placa?: unknown;
-}): Promise<{ invitado: EventoInvitadoRow; error: null } | { error: string }> {
+}): Promise<
+  { invitado: EventoInvitadoRow; yaRegistrado?: boolean; error: null } | { error: string }
+> {
   try {
     const session = await createPrivateSession();
     if (!session) return { error: "Inicia sesión para registrar el ingreso." };
@@ -162,8 +199,20 @@ export async function toggleIngresoInvitado(input: {
       cambios.placa = limpiarPlaca(input.placa);
     }
 
-    const invitado = await actualizarIngresoInvitado(session.client, input.id, cambios);
-    return { invitado, error: null };
+    const resultado = await actualizarIngresoInvitado(
+      session.client,
+      input.id,
+      cambios,
+      asistio,
+    );
+    if (!resultado.invitado) {
+      return { error: "Este invitado ya no existe en el evento." };
+    }
+    return {
+      invitado: resultado.invitado,
+      yaRegistrado: resultado.yaRegistrado,
+      error: null,
+    };
   } catch {
     return { error: "No se pudo guardar el cambio. Revisa tu conexión e inténtalo de nuevo." };
   }
@@ -175,7 +224,10 @@ export async function editarInvitadoEvento(input: {
   id_invitado?: unknown;
   placa?: unknown;
   ingreso_por?: unknown;
-}): Promise<{ invitado: EventoInvitadoRow; error: null } | { error: string }> {
+  marcar_ingreso?: unknown;
+}): Promise<
+  { invitado: EventoInvitadoRow; yaRegistrado?: boolean; error: null } | { error: string }
+> {
   try {
     const session = await createPrivateSession();
     if (!session) return { error: "Inicia sesión para editar el invitado." };
@@ -186,6 +238,8 @@ export async function editarInvitadoEvento(input: {
       nombre_invitado?: string;
       id_invitado?: string | null;
       placa?: string | null;
+      fecha_ingreso?: string | null;
+      hora_ingreso?: string | null;
       ingreso_por?: string | null;
     } = {};
 
@@ -200,14 +254,39 @@ export async function editarInvitadoEvento(input: {
     if (input.placa !== undefined) {
       cambios.placa = limpiarPlaca(input.placa);
     }
-    if (input.ingreso_por !== undefined) {
+    const marcarIngreso = input.marcar_ingreso === true;
+    if (marcarIngreso) {
+      const ingresoPor = normalizarIngresoPor(input.ingreso_por);
+      if (!ingresoPor) {
+        return { error: "Selecciona Puesto 1 o Puesto 2 antes de marcar asistencia." };
+      }
+      cambios.fecha_ingreso = fechaIngresoActualCR();
+      cambios.hora_ingreso = horaIngresoActualCR();
+      cambios.ingreso_por = ingresoPor;
+    } else if (input.marcar_ingreso === false) {
+      cambios.fecha_ingreso = null;
+      cambios.hora_ingreso = null;
+      cambios.ingreso_por = null;
+    } else if (input.ingreso_por !== undefined) {
       const ingresoPor = normalizarIngresoPor(input.ingreso_por);
       if (!ingresoPor) return { error: "Selecciona Puesto 1 o Puesto 2." };
       cambios.ingreso_por = ingresoPor;
     }
 
-    const invitado = await actualizarDatosInvitado(session.client, input.id, cambios);
-    return { invitado, error: null };
+    const resultado = await actualizarDatosInvitado(
+      session.client,
+      input.id,
+      cambios,
+      marcarIngreso,
+    );
+    if (!resultado.invitado) {
+      return { error: "Este invitado ya no existe en el evento." };
+    }
+    return {
+      invitado: resultado.invitado,
+      yaRegistrado: resultado.yaRegistrado,
+      error: null,
+    };
   } catch {
     return { error: "No se pudieron guardar los cambios del invitado." };
   }
@@ -273,6 +352,11 @@ export async function eliminarEvento(input: {
     );
     if (eliminados === 0) {
       return { error: "Este evento ya no existe o ya fue eliminado." };
+    }
+    try {
+      await desactivarEnlacesEvento(session.client, nombreEvento, input.fecha_evento);
+    } catch {
+      // Mejor esfuerzo: no romper la eliminación del evento si no hay enlaces o falla la revocación.
     }
     return { eliminados, error: null };
   } catch {
