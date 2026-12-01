@@ -8,6 +8,7 @@ import {
   CalendarPlus,
   Camera,
   Check,
+  FileText,
   Images,
   LoaderCircle,
   Pencil,
@@ -24,7 +25,7 @@ import { eliminarEvento, fetchEventosResumen } from "@/app/actions/eventos";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { DateInput } from "@/components/ui/date-input";
 import { useAgregarEvento } from "@/hooks/use-agregar-evento";
-import type { EventoResumen } from "@/lib/eventos-invitados";
+import type { EventoResumen, InvitadoEscaneado } from "@/lib/eventos-invitados";
 import { fechaTexto } from "@/lib/fechas";
 import { idbGet, idbPut, IDB_STORES } from "@/lib/idb/database";
 import styles from "./agregar-evento-screen.module.css";
@@ -37,6 +38,10 @@ function invitadoCount(count: number) {
 
 function paginaCount(count: number) {
   return `${count} ${count === 1 ? "página" : "páginas"}`;
+}
+
+function dudaCount(count: number) {
+  return `${count} ${count === 1 ? "dato con duda" : "datos con duda"}`;
 }
 
 export function AgregarEventoFeature({ onOpen }: { onOpen: () => void }) {
@@ -66,8 +71,10 @@ export function AgregarEventoScreen({
   const flow = useAgregarEvento();
   const camera = useRef<HTMLInputElement>(null);
   const library = useRef<HTMLInputElement>(null);
+  const pdfInput = useRef<HTMLInputElement>(null);
   const anexarFoto = useRef(false);
   const [soloDudas, setSoloDudas] = useState(false);
+  const [editandoDudaKey, setEditandoDudaKey] = useState<string | null>(null);
   const [confirmarDescarte, setConfirmarDescarte] = useState(false);
 
   // Existing events management (view & delete)
@@ -207,15 +214,28 @@ export function AgregarEventoScreen({
   );
 
   const visibles = useMemo(() => {
-    if (!soloDudas || dudasCount === 0) return flow.invitados;
-    return flow.invitados.filter((item) => item.duda_nombre || item.duda_id);
-  }, [flow.invitados, soloDudas, dudasCount]);
+    const esPrioritario = (item: InvitadoEscaneado) =>
+      item.duda_nombre || item.duda_id || item.key === editandoDudaKey;
+    if (soloDudas && (dudasCount > 0 || editandoDudaKey !== null)) {
+      return flow.invitados.filter(esPrioritario);
+    }
+    const conDuda: InvitadoEscaneado[] = [];
+    const sinDuda: InvitadoEscaneado[] = [];
+    for (const item of flow.invitados) {
+      if (esPrioritario(item)) conDuda.push(item);
+      else sinDuda.push(item);
+    }
+    return [...conDuda, ...sinDuda];
+  }, [flow.invitados, soloDudas, dudasCount, editandoDudaKey]);
 
-  if (soloDudas && dudasCount === 0) {
+  if (soloDudas && dudasCount === 0 && editandoDudaKey === null) {
     setSoloDudas(false);
   }
   if (confirmarDescarte && !reviewing) {
     setConfirmarDescarte(false);
+  }
+  if (editandoDudaKey !== null && !reviewing) {
+    setEditandoDudaKey(null);
   }
 
   const pasoIndice =
@@ -233,6 +253,11 @@ export function AgregarEventoScreen({
   const abrirGaleria = (anexar: boolean) => {
     anexarFoto.current = anexar;
     library.current?.click();
+  };
+
+  const abrirPdf = (anexar: boolean) => {
+    anexarFoto.current = anexar;
+    pdfInput.current?.click();
   };
 
   const salir = () => {
@@ -308,6 +333,19 @@ export function AgregarEventoScreen({
           event.target.value = "";
         }}
       />
+      <input
+        name="evento-pdf"
+        ref={pdfInput}
+        type="file"
+        accept="application/pdf,.pdf"
+        multiple
+        hidden
+        aria-label="Elegir uno o varios documentos PDF de la lista de invitados"
+        onChange={(event) => {
+          flow.elegirFotos(event.target.files, anexarFoto.current);
+          event.target.value = "";
+        }}
+      />
 
       {flow.fase === "evento" && (
         <form
@@ -319,7 +357,7 @@ export function AgregarEventoScreen({
         >
           <p className={styles.subtitle}>
             Primero crea el evento con su nombre y fecha. Luego podrás escanear
-            una o varias páginas de la lista de invitados.
+            imágenes o documentos PDF de la lista de invitados.
           </p>
 
           <label>
@@ -473,8 +511,8 @@ export function AgregarEventoScreen({
           <div className={styles.startCopy}>
             <h2>Escanea la lista de invitados</h2>
             <p>
-              Puedes elegir varias capturas a la vez desde galería o tomar fotos
-              una por una. Cada página se lee por separado para cuidar la
+              Puedes elegir varias capturas desde galería, tomar fotos o subir
+              un documento PDF. Cada archivo se lee por separado para cuidar la
               exactitud de nombres y cédulas.
             </p>
           </div>
@@ -497,6 +535,14 @@ export function AgregarEventoScreen({
             </button>
             <button
               type="button"
+              className={styles.secondary}
+              onClick={() => abrirPdf(false)}
+            >
+              <FileText size={21} aria-hidden />
+              Subir documento PDF
+            </button>
+            <button
+              type="button"
               className={styles.ghost}
               onClick={flow.agregarFilaManual}
             >
@@ -507,22 +553,34 @@ export function AgregarEventoScreen({
         </div>
       )}
 
-      {picked && flow.fotoUrl && (
+      {picked && (flow.fotoUrl || flow.archivoPdfNombre) && (
         <>
           <div className={styles.preview}>
-            <div
-              className={styles.photo}
-              style={{ backgroundImage: `url("${flow.fotoUrl}")` }}
-              role="img"
-              aria-label="Foto de la lista de invitados"
-            />
+            {flow.fotoUrl ? (
+              <div
+                className={styles.photo}
+                style={{ backgroundImage: `url("${flow.fotoUrl}")` }}
+                role="img"
+                aria-label="Foto de la lista de invitados"
+              />
+            ) : (
+              <div className={styles.pdfPreview} role="img" aria-label={`Documento PDF ${flow.archivoPdfNombre ?? ""}`}>
+                <span className={styles.pdfBadge} aria-hidden>
+                  <FileText size={40} strokeWidth={1.6} />
+                </span>
+                <strong>{flow.archivoPdfNombre}</strong>
+                <span>Documento PDF</span>
+              </div>
+            )}
             {reading && <span className={styles.sweep} aria-hidden />}
             {reading && (
               <span className={styles.reading} role="status">
                 <LoaderCircle size={17} className={styles.spin} aria-hidden />
                 {flow.progreso && flow.progreso.total > 1
-                  ? `Leyendo página ${flow.progreso.actual} de ${flow.progreso.total}…`
-                  : "Leyendo invitados…"}
+                  ? `Leyendo archivo ${flow.progreso.actual} de ${flow.progreso.total}…`
+                  : flow.archivoPdfNombre
+                    ? "Leyendo PDF…"
+                    : "Leyendo invitados…"}
               </span>
             )}
           </div>
@@ -536,7 +594,7 @@ export function AgregarEventoScreen({
                 />
               </div>
               <p className={styles.progressCaption}>
-                Analizando cada imagen por separado para máxima precisión
+                Analizando cada archivo por separado para máxima precisión
                 {flow.progreso.detectadosEnLote > 0
                   ? ` · ${invitadoCount(flow.progreso.detectadosEnLote)} encontrados`
                   : ""}
@@ -566,7 +624,7 @@ export function AgregarEventoScreen({
                 >
                   {flow.invitados.length > 0
                     ? "Volver a la lista extraída"
-                    : "Elegir otras imágenes"}
+                    : "Elegir otros archivos"}
                 </button>
               </div>
             </>
@@ -589,7 +647,7 @@ export function AgregarEventoScreen({
               {dudasCount > 0 && (
                 <span className={styles.doubtChip}>
                   <AlertCircle size={14} aria-hidden />
-                  {dudasCount} con duda IA
+                  {dudaCount(dudasCount)}
                 </span>
               )}
             </div>
@@ -656,6 +714,17 @@ export function AgregarEventoScreen({
                   key={item.key}
                   className={styles.guestCard}
                   data-doubt={tieneDuda ? "true" : undefined}
+                  onFocus={() => {
+                    if (tieneDuda) setEditandoDudaKey(item.key);
+                  }}
+                  onBlur={(event) => {
+                    if (
+                      editandoDudaKey === item.key &&
+                      !event.currentTarget.contains(event.relatedTarget)
+                    ) {
+                      setEditandoDudaKey(null);
+                    }
+                  }}
                 >
                   <div className={styles.guestHead}>
                     <span
@@ -676,7 +745,12 @@ export function AgregarEventoScreen({
                           type="button"
                           className={styles.okBtn}
                           disabled={saving}
-                          onClick={() => flow.confirmarDuda(item.key)}
+                          onClick={() => {
+                            if (editandoDudaKey === item.key) {
+                              setEditandoDudaKey(null);
+                            }
+                            flow.confirmarDuda(item.key);
+                          }}
                         >
                           <Check size={14} aria-hidden />
                           Está bien
@@ -798,6 +872,15 @@ export function AgregarEventoScreen({
             >
               <Camera size={17} aria-hidden />
               Otra foto
+            </button>
+            <button
+              type="button"
+              className={`${styles.extraBtn} ${styles.extraBtnFull}`}
+              disabled={saving}
+              onClick={() => abrirPdf(true)}
+            >
+              <FileText size={17} aria-hidden />
+              Subir documento PDF
             </button>
           </div>
           <div className={styles.actions}>

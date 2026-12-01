@@ -34,6 +34,7 @@ type Estado = {
   nombreEvento: string;
   fechaEvento: string;
   fotoUrl: string | null;
+  archivoPdfNombre: string | null;
   invitados: InvitadoEscaneado[];
   error: string;
   aviso: string;
@@ -49,6 +50,7 @@ function estadoInicial(): Estado {
     nombreEvento: "",
     fechaEvento: todayKey(),
     fotoUrl: null,
+    archivoPdfNombre: null,
     invitados: [],
     error: "",
     aviso: "",
@@ -59,8 +61,15 @@ function estadoInicial(): Estado {
   };
 }
 
-const LECTURA_MAX_MS = 65_000;
+const LECTURA_MAX_MS = 70_000;
 const MAX_IMAGENES_POR_LOTE = 15;
+const MAX_PDF_BYTES = 4_500_000;
+
+function esArchivoPdf(file: File) {
+  return (
+    file.type.toLowerCase() === "application/pdf" || /\.pdf$/i.test(file.name)
+  );
+}
 
 export function useAgregarEvento() {
   const online = useOnline();
@@ -121,15 +130,30 @@ export function useAgregarEvento() {
         controller.abort();
       }, LECTURA_MAX_MS);
 
+      const esPdf = esArchivoPdf(file);
       try {
-        let blob: Blob;
-        try {
-          blob = await prepararImagenInvitados(file);
-        } catch {
-          return {
-            ok: false,
-            error: "No pudimos preparar esta imagen. Prueba con otra foto.",
-          };
+        let body: Blob;
+        let contentType: string;
+        if (esPdf) {
+          if (file.size > MAX_PDF_BYTES) {
+            return {
+              ok: false,
+              error:
+                "Este PDF supera el límite de 4.5 MB. Prueba con un archivo más liviano o con fotos.",
+            };
+          }
+          body = file;
+          contentType = "application/pdf";
+        } else {
+          try {
+            body = await prepararImagenInvitados(file);
+            contentType = "image/jpeg";
+          } catch {
+            return {
+              ok: false,
+              error: "No pudimos preparar esta imagen. Prueba con otra foto.",
+            };
+          }
         }
         if (ticket.current !== id) return { ok: false, error: "" };
         if (!navigator.onLine) {
@@ -140,8 +164,8 @@ export function useAgregarEvento() {
         }
         const response = await fetch("/api/eventos/escanear", {
           method: "POST",
-          headers: { "Content-Type": "image/jpeg" },
-          body: blob,
+          headers: { "Content-Type": contentType },
+          body,
           signal: controller.signal,
         });
         const data: unknown = await response.json().catch(() => null);
@@ -153,7 +177,9 @@ export function useAgregarEvento() {
             error:
               typeof mensaje === "string" && mensaje
                 ? mensaje
-                : "No se pudo leer esta imagen. Inténtalo de nuevo.",
+                : esPdf
+                  ? "No se pudo leer este PDF. Inténtalo de nuevo."
+                  : "No se pudo leer esta imagen. Inténtalo de nuevo.",
           };
         }
         const detectados = normalizarInvitadosEscaneados(data).map((item) => ({
@@ -163,8 +189,9 @@ export function useAgregarEvento() {
         if (!detectados.length) {
           return {
             ok: false,
-            error:
-              "No encontramos invitados en esta imagen. Prueba con una foto más clara.",
+            error: esPdf
+              ? "No encontramos invitados en este PDF."
+              : "No encontramos invitados en esta imagen. Prueba con una foto más clara.",
           };
         }
         return { ok: true, invitados: detectados };
@@ -181,7 +208,9 @@ export function useAgregarEvento() {
         }
         return {
           ok: false,
-          error: "No se pudo leer la imagen. Revisa tu conexión e inténtalo de nuevo.",
+          error: esPdf
+            ? "No se pudo leer el PDF. Revisa tu conexión e inténtalo de nuevo."
+            : "No se pudo leer la imagen. Revisa tu conexión e inténtalo de nuevo.",
         };
       } finally {
         window.clearTimeout(timer);
@@ -204,13 +233,20 @@ export function useAgregarEvento() {
       for (let index = 0; index < total; index += 1) {
         if (ticket.current !== id) return;
         const file = lote[index];
-        if (urlFoto.current) URL.revokeObjectURL(urlFoto.current);
-        urlFoto.current = URL.createObjectURL(file);
+        const esPdf = esArchivoPdf(file);
+        if (urlFoto.current) {
+          URL.revokeObjectURL(urlFoto.current);
+          urlFoto.current = null;
+        }
+        if (!esPdf) {
+          urlFoto.current = URL.createObjectURL(file);
+        }
 
         setEstado((prev) => ({
           ...prev,
           fase: "leyendo",
           fotoUrl: urlFoto.current,
+          archivoPdfNombre: esPdf ? file.name || "Documento PDF" : null,
           error: "",
           aviso: "",
           progreso: { actual: index + 1, total, detectadosEnLote },
@@ -244,7 +280,7 @@ export function useAgregarEvento() {
           fase: "error",
           error:
             ultimoError ||
-            "No pudimos leer las imágenes seleccionadas. Inténtalo de nuevo.",
+            "No pudimos leer los archivos seleccionados. Inténtalo de nuevo.",
           progreso: null,
           fallidasCount: fallidas.length,
         }));
@@ -254,7 +290,7 @@ export function useAgregarEvento() {
       const avisos: string[] = [];
       if (files.length > MAX_IMAGENES_POR_LOTE) {
         avisos.push(
-          `Se procesaron las primeras ${MAX_IMAGENES_POR_LOTE} imágenes. Puedes agregar el resto ahora.`,
+          `Se procesaron los primeros ${MAX_IMAGENES_POR_LOTE} archivos. Puedes agregar el resto ahora.`,
         );
       }
       if (traslapesOmitidos > 0) {

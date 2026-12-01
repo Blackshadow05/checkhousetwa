@@ -4,7 +4,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Camera, Download, Eraser, Images, LoaderCircle, Share2, Sparkles, TriangleAlert, X } from "lucide-react";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { SegmentIndicator } from "@/components/ui/segment-indicator";
-import { quitarFondoLocal, TOLERANCIA_INICIAL, TOLERANCIA_MAX, TOLERANCIA_MIN } from "@/lib/quitar-fondo";
+import {
+  elegirChroma,
+  quitarFondoChroma,
+  quitarFondoLocal,
+  TOLERANCIA_INICIAL,
+  TOLERANCIA_MAX,
+  TOLERANCIA_MIN,
+  type ChromaFondo,
+} from "@/lib/quitar-fondo";
 import { revisionPhotoDimensions } from "@/lib/revision-photo-format";
 import { useOnline } from "@/lib/use-online";
 import styles from "./escanear-menu-screen.module.css";
@@ -19,7 +27,7 @@ type Vista = "local" | "ia";
 type Resultado = { url: string; blob: Blob };
 type FaseIa = "nada" | "procesando" | "error" | "listo";
 
-async function cargarImagen(file: File) {
+async function cargarImagen(file: Blob) {
   const source = URL.createObjectURL(file);
   try {
     const image = new Image();
@@ -29,6 +37,19 @@ async function cargarImagen(file: File) {
   } finally {
     URL.revokeObjectURL(source);
   }
+}
+
+async function convertirChromaATransparente(blob: Blob, chroma: ChromaFondo) {
+  const image = await cargarImagen(blob);
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("canvas");
+  context.drawImage(image, 0, 0);
+  const data = context.getImageData(0, 0, canvas.width, canvas.height);
+  context.putImageData(quitarFondoChroma(data, chroma), 0, 0);
+  return aBlob(canvas, "image/png");
 }
 
 function lienzo(image: HTMLImageElement, maxSide: number, relleno?: string) {
@@ -191,15 +212,28 @@ export function EditarImagenScreen({ onBack }: { onBack: () => void }) {
     setVista("ia"); setFaseIa("procesando"); setErrorIa("");
     try {
       if (!navigator.onLine) { fallo("Sin conexión. Conéctate para usar la edición con IA."); return; }
+      const chroma = fuente.current ? elegirChroma(fuente.current) : "green";
       const body = await aBlob(lienzo(image, IA_MAX_SIDE, "#ffffff").canvas, "image/jpeg", 0.9);
-      const response = await fetch("/api/imagenes/quitar-fondo", { method: "POST", headers: { "Content-Type": "image/jpeg" }, body, signal: controller.signal });
+      const response = await fetch("/api/imagenes/quitar-fondo", {
+        method: "POST",
+        headers: { "Content-Type": "image/jpeg", "X-Chroma-Fondo": chroma },
+        body,
+        signal: controller.signal,
+      });
       if (ticket.current !== id) return;
       if (!response.ok) {
         const data = (await response.json().catch(() => null)) as { error?: unknown } | null;
         fallo(typeof data?.error === "string" && data.error ? data.error : "No se pudo editar la imagen. Inténtalo de nuevo.");
         return;
       }
-      const blob = await response.blob();
+      const rawBlob = await response.blob();
+      if (ticket.current !== id) return;
+      const recorte = response.headers.get("x-fondo-recorte");
+      const chromaRespuesta: ChromaFondo =
+        response.headers.get("x-chroma-fondo") === "magenta" ? "magenta" : chroma;
+      const blob = recorte === "chroma"
+        ? await convertirChromaATransparente(rawBlob, chromaRespuesta)
+        : rawBlob;
       if (ticket.current !== id) return;
       const url = crearUrl(blob);
       setIa({ url, blob });

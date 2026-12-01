@@ -2,13 +2,13 @@ import { NextResponse } from "next/server";
 import { getSesionUsuario } from "@/lib/auth/session";
 import { normalizarInvitadosEscaneados } from "@/lib/eventos-invitados";
 
-export const maxDuration = 45;
+export const maxDuration = 60;
 
-const MODEL = "gemini-3.5-flash-lite";
+const MODEL = "gemini-4-hydrogen";
 const RESPALDO_MODEL = "gpt-6-luna";
-const GEMINI_MAX_MS = 28_000;
+const GEMINI_MAX_MS = 42_000;
 const RESPALDO_MAX_MS = 16_000;
-const MAX_IMAGE_BYTES = 4_500_000;
+const MAX_FILE_BYTES = 4_500_000;
 const NO_STORE = { "Cache-Control": "private, no-store" };
 
 function fail(error: string, status: number) {
@@ -27,7 +27,7 @@ const SCHEMA = {
         properties: {
           nombre_invitado: {
             type: "string",
-            description: "Nombre y apellidos exactos tal como aparecen en la imagen, sin corregir ni inventar.",
+            description: "Nombre y apellidos exactos tal como aparecen en el archivo, sin corregir ni inventar.",
           },
           id_invitado: {
             type: ["string", "null"],
@@ -65,9 +65,9 @@ const SCHEMA = {
 };
 
 const PROMPT = [
-  "Extrae TODOS los invitados visibles en esta imagen (hoja de cálculo, documento impreso, lista manuscrita o captura de pantalla).",
-  "REGLA ESTRICTA DE FIDELIDAD: Transcribe cada nombre y apellido EXACTAMENTE letra por letra tal como está escrito en la imagen.",
-  "NUNCA inventes nombres, NUNCA completes apellidos faltantes, NUNCA corrijas la ortografía ni agregues o quites tildes que no estén en la imagen (si un nombre aparece sin tilde o con una grafía poco común, déjalo exacto).",
+  "Extrae TODOS los invitados visibles en este archivo (imagen o documento PDF; si es un PDF, recorre todas sus páginas: hoja de cálculo, documento impreso, lista manuscrita o captura de pantalla).",
+  "REGLA ESTRICTA DE FIDELIDAD: Transcribe cada nombre y apellido EXACTAMENTE letra por letra tal como está escrito en el archivo.",
+  "NUNCA inventes nombres, NUNCA completes apellidos faltantes, NUNCA corrijas la ortografía ni agregues o quites tildes que no estén en el archivo (si un nombre aparece sin tilde o con una grafía poco común, déjalo exacto).",
   "Si existe una columna o dato de cédula, pasaporte o ID de la persona, colócalo en id_invitado exactamente como aparece; si no hay ID, usa null.",
   "Si existe una columna o dato de placa vehicular, colócalo en placa; si no hay, usa null.",
   "Ignora encabezados, títulos del evento, números de fila (#, 1, 2, 3...), contadores y texto que no sea un invitado.",
@@ -82,10 +82,15 @@ class FalloLectura extends Error {
 
 function responseText(body: unknown) {
   const parts = (
-    body as { candidates?: { content?: { parts?: { text?: unknown }[] } }[] }
+    body as {
+      candidates?: {
+        content?: { parts?: { text?: unknown; thought?: unknown }[] };
+      }[];
+    }
   )?.candidates?.[0]?.content?.parts;
   if (!Array.isArray(parts)) return "";
   return parts
+    .filter((part) => part?.thought !== true)
     .map((part) => (typeof part?.text === "string" ? part.text : ""))
     .join("")
     .trim();
@@ -135,9 +140,10 @@ async function leerConGemini(
           },
         ],
         generationConfig: {
-          temperature: 0,
           responseMimeType: "application/json",
           responseJsonSchema: SCHEMA,
+          mediaResolution: "MEDIA_RESOLUTION_HIGH",
+          thinkingConfig: { thinkingLevel: "MEDIUM" },
         },
       }),
     },
@@ -148,9 +154,21 @@ async function leerConGemini(
 
 async function leerConRespaldo(
   apiKey: string,
-  image: string,
+  data: string,
   mimeType: string,
 ) {
+  const mediaPart =
+    mimeType === "application/pdf"
+      ? {
+          type: "input_file",
+          filename: "lista-invitados.pdf",
+          file_data: `data:application/pdf;base64,${data}`,
+        }
+      : {
+          type: "input_image",
+          image_url: `data:${mimeType};base64,${data}`,
+        };
+
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: {
@@ -164,13 +182,7 @@ async function leerConRespaldo(
       input: [
         {
           role: "user",
-          content: [
-            { type: "input_text", text: PROMPT },
-            {
-              type: "input_image",
-              image_url: `data:${mimeType};base64,${image}`,
-            },
-          ],
+          content: [{ type: "input_text", text: PROMPT }, mediaPart],
         },
       ],
       text: {
@@ -202,61 +214,48 @@ export async function POST(request: Request) {
   const mimeType =
     request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ??
     "";
-  if (!/^image\/(jpeg|png|webp)$/.test(mimeType)) {
-    return fail("El archivo enviado no es una imagen válida.", 415);
+  const esPdf = mimeType === "application/pdf";
+  if (!/^(image\/(jpeg|png|webp)|application\/pdf)$/.test(mimeType)) {
+    return fail("El archivo enviado no es una imagen ni un PDF válido.", 415);
   }
   const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > MAX_IMAGE_BYTES) {
-    return fail("La imagen es demasiado grande.", 413);
+  if (Number.isFinite(declared) && declared > MAX_FILE_BYTES) {
+    return fail("El archivo es demasiado grande (máximo 4.5 MB).", 413);
   }
 
-  let image: string;
+  let fileBase64: string;
   try {
     const bytes = await request.arrayBuffer();
-    if (!bytes.byteLength) return fail("No se recibió una imagen.", 400);
-    if (bytes.byteLength > MAX_IMAGE_BYTES) {
-      return fail("La imagen es demasiado grande.", 413);
+    if (!bytes.byteLength) return fail("No se recibió un archivo.", 400);
+    if (bytes.byteLength > MAX_FILE_BYTES) {
+      return fail("El archivo es demasiado grande (máximo 4.5 MB).", 413);
     }
-    image = Buffer.from(bytes).toString("base64");
+    const buffer = Buffer.from(bytes);
+    if (esPdf && !buffer.subarray(0, 1024).includes("%PDF-")) {
+      return fail("El archivo enviado no es un PDF válido.", 415);
+    }
+    fileBase64 = buffer.toString("base64");
   } catch {
-    return fail("No se pudo leer la imagen.", 400);
+    return fail("No se pudo leer el archivo.", 400);
   }
 
+  const sinInvitadosMsg = esPdf
+    ? "No encontramos nombres de invitados en este PDF."
+    : "No encontramos nombres de invitados en la imagen. Prueba con otra foto más clara.";
+
   let limite = false;
-  if (respaldoKey) {
-    try {
-      const invitados = await leerConRespaldo(respaldoKey, image, mimeType);
-      if (invitados.length) {
-        return NextResponse.json({ invitados }, { headers: NO_STORE });
-      }
-      console.error("scan-eventos: OpenAI no devolvió invitados");
-    } catch (error) {
-      limite = error instanceof FalloLectura && error.status === 429;
-      console.error(
-        "scan-eventos: OpenAI falló",
-        error instanceof FalloLectura
-          ? error.status
-          : error instanceof Error
-            ? error.name
-            : "error",
-      );
-    }
-  }
   if (apiKey) {
     try {
-      const invitados = await leerConGemini(apiKey, image, mimeType);
+      const invitados = await leerConGemini(apiKey, fileBase64, mimeType);
       if (invitados.length) {
         return NextResponse.json({ invitados }, { headers: NO_STORE });
       }
-      return fail(
-        "No encontramos nombres de invitados en la imagen. Prueba con otra foto más clara.",
-        422,
-      );
+      if (!respaldoKey) {
+        return fail(sinInvitadosMsg, 422);
+      }
+      console.error("scan-eventos: Gemini no devolvió invitados");
     } catch (error) {
-      limite =
-        (limite || !respaldoKey) &&
-        error instanceof FalloLectura &&
-        error.status === 429;
+      limite = error instanceof FalloLectura && error.status === 429;
       console.error(
         "scan-eventos: Gemini falló",
         error instanceof FalloLectura
@@ -267,7 +266,29 @@ export async function POST(request: Request) {
       );
     }
   }
+  if (respaldoKey) {
+    try {
+      const invitados = await leerConRespaldo(respaldoKey, fileBase64, mimeType);
+      if (invitados.length) {
+        return NextResponse.json({ invitados }, { headers: NO_STORE });
+      }
+      return fail(sinInvitadosMsg, 422);
+    } catch (error) {
+      limite =
+        (limite || !apiKey) &&
+        error instanceof FalloLectura &&
+        error.status === 429;
+      console.error(
+        "scan-eventos: OpenAI falló",
+        error instanceof FalloLectura
+          ? error.status
+          : error instanceof Error
+            ? error.name
+            : "error",
+      );
+    }
+  }
   return limite
     ? fail("Se alcanzó el límite de escaneos. Inténtalo en unos minutos.", 429)
-    : fail("No se pudo leer la imagen. Inténtalo de nuevo.", 502);
+    : fail("No se pudo leer el archivo. Inténtalo de nuevo.", 502);
 }

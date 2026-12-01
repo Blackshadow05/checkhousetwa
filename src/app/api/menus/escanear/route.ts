@@ -4,12 +4,12 @@ import { weekdayName } from "@/lib/menus";
 import { normalizarMenusEscaneados } from "@/lib/menu-scan";
 import { todayKey } from "@/lib/revisiones-display";
 
-export const maxDuration = 45;
+export const maxDuration = 60;
 
-const MODEL = "gemini-3.5-flash-lite";
+const MODEL = "gemini-4-hydrogen";
 const RESPALDO_MODEL = "gpt-6-luna";
-const GEMINI_MAX_MS = 25_000;
-const RESPALDO_MAX_MS = 12_000;
+const GEMINI_MAX_MS = 42_000;
+const RESPALDO_MAX_MS = 14_000;
 const MAX_IMAGE_BYTES = 4_000_000;
 const NO_STORE = { "Cache-Control": "private, no-store" };
 
@@ -44,9 +44,13 @@ class FalloLectura extends Error {
 }
 
 function responseText(body: unknown) {
-  const parts = (body as { candidates?: { content?: { parts?: { text?: unknown }[] } }[] })?.candidates?.[0]?.content?.parts;
+  const parts = (body as { candidates?: { content?: { parts?: { text?: unknown; thought?: unknown }[] } }[] })?.candidates?.[0]?.content?.parts;
   if (!Array.isArray(parts)) return "";
-  return parts.map(part => (typeof part?.text === "string" ? part.text : "")).join("").trim();
+  return parts
+    .filter(part => part?.thought !== true)
+    .map(part => (typeof part?.text === "string" ? part.text : ""))
+    .join("")
+    .trim();
 }
 
 function outputText(body: unknown) {
@@ -73,7 +77,12 @@ async function leerConGemini(apiKey: string, prompt: string, image: string, mime
     signal: AbortSignal.timeout(GEMINI_MAX_MS),
     body: JSON.stringify({
       contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { data: image, mimeType } }] }],
-      generationConfig: { responseMimeType: "application/json", responseJsonSchema: SCHEMA },
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseJsonSchema: SCHEMA,
+        mediaResolution: "MEDIA_RESOLUTION_HIGH",
+        thinkingConfig: { thinkingLevel: "MEDIUM" },
+      },
     }),
   });
   if (!response.ok) throw new FalloLectura(response.status);
@@ -127,24 +136,25 @@ export async function POST(request: Request) {
   const prompt = `Hoy es ${weekdayName(hoy).toLowerCase()} ${hoy}. Extrae el menú de comida de la imagen: un objeto por día con su fecha (YYYY-MM-DD) y los platillos tal como aparecen escritos. Si la imagen no trae fechas completas, calcula cada una a partir de hoy y de los días de la semana indicados, usando la fecha más cercana. Ignora títulos, precios y cualquier texto que no sea un platillo. Omite los días sin servicio, por ejemplo los marcados como OFF, cerrado o libre.`;
 
   let limite = false;
-  if (respaldoKey) {
-    try {
-      const menus = await leerConRespaldo(respaldoKey, prompt, image, mimeType);
-      if (menus.length) return NextResponse.json({ menus }, { headers: NO_STORE });
-      console.error("scan-menu: Luna no devolvió menús");
-    } catch (error) {
-      limite = error instanceof FalloLectura && error.status === 429;
-      console.error("scan-menu: Luna falló", error instanceof FalloLectura ? error.status : error instanceof Error ? error.name : "error");
-    }
-  }
   if (apiKey) {
     try {
       const menus = await leerConGemini(apiKey, prompt, image, mimeType);
       if (menus.length) return NextResponse.json({ menus }, { headers: NO_STORE });
+      if (!respaldoKey) return fail("No encontramos un menú en la imagen. Prueba con otra foto.", 422);
+      console.error("scan-menu: Gemini no devolvió menús");
+    } catch (error) {
+      limite = error instanceof FalloLectura && error.status === 429;
+      console.error("scan-menu: Gemini falló", error instanceof FalloLectura ? error.status : error instanceof Error ? error.name : "error");
+    }
+  }
+  if (respaldoKey) {
+    try {
+      const menus = await leerConRespaldo(respaldoKey, prompt, image, mimeType);
+      if (menus.length) return NextResponse.json({ menus }, { headers: NO_STORE });
       return fail("No encontramos un menú en la imagen. Prueba con otra foto.", 422);
     } catch (error) {
-      limite = (limite || !respaldoKey) && error instanceof FalloLectura && error.status === 429;
-      console.error("scan-menu: Gemini falló", error instanceof FalloLectura ? error.status : error instanceof Error ? error.name : "error");
+      limite = (limite || !apiKey) && error instanceof FalloLectura && error.status === 429;
+      console.error("scan-menu: Luna falló", error instanceof FalloLectura ? error.status : error instanceof Error ? error.name : "error");
     }
   }
   return limite

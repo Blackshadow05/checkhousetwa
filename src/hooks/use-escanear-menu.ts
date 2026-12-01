@@ -31,7 +31,7 @@ const INICIAL: Estado = {
   error: "",
   resultado: null,
 };
-const LECTURA_MAX_MS = 60_000;
+const LECTURA_MAX_MS = 70_000;
 
 export function useEscanearMenu() {
   const online = useOnline();
