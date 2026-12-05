@@ -203,6 +203,23 @@ export async function actualizarDatosInvitado(
   return actualizarInvitado(client, id, cambios, soloSiNoIngreso);
 }
 
+/** Edita un invitado solo si ya tiene ingreso (p. ej. corregir la hora). null si no existe o no ha ingresado. */
+export async function actualizarInvitadoIngresado(
+  client: EventosClient,
+  id: string,
+  cambios: Database["public"]["Tables"]["eventos_invitados"]["Update"],
+): Promise<EventoInvitadoRow | null> {
+  const { data, error } = await client
+    .from(EVENTOS_INVITADOS_TABLE)
+    .update(cambios)
+    .eq("id", id)
+    .not("hora_ingreso", "is", null)
+    .select("*")
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
 export async function insertarInvitadoIndividual(
   client: EventosClient,
   fila: EventoInvitadoInsert,

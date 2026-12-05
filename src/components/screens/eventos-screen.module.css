@@ -806,6 +806,18 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 30%, transparent);
 }
 
+.timeInput {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  appearance: none;
+  -webkit-appearance: none;
+  text-align: left;
+}
+
+.timeInput::-webkit-date-and-time-value {
+  text-align: left;
+}
+
 .plateInput {
   text-transform: uppercase;
   letter-spacing: 0.04em;
