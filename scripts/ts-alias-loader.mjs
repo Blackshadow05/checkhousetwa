@@ -18,7 +18,11 @@ export async function resolve(specifier, context, nextResolve) {
     ];
     for (const candidate of candidates) {
       if (existsSync(candidate)) {
-        return { shortCircuit: true, url: pathToFileURL(candidate).href };
+        const url = pathToFileURL(candidate).href;
+        // Next lets TS import JSON without attributes; Node needs { type: "json" }.
+        return candidate.endsWith(".json")
+          ? { shortCircuit: true, url, importAttributes: { ...context.importAttributes, type: "json" } }
+          : { shortCircuit: true, url };
       }
     }
   }

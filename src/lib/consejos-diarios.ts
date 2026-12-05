@@ -27,11 +27,24 @@ function shuffled(catalog: readonly ConsejoDiario[], cycle: number) {
   return result;
 }
 
+// One-off tips pinned to a date (Costa Rica). Every other day stays random.
+// The text is a fallback for offline/bundled catalogs that lack the row.
+export const CONSEJOS_FIJOS: Readonly<Record<string, ConsejoDiario>> = {
+  // Día de depósito del aguinaldo.
+  "2026-12-07": {
+    id: 138,
+    categoria: "finanzas",
+    consejo: "Planea cómo usar tu aguinaldo antes de recibirlo: una parte para deudas o ahorro y otra para disfrutar.",
+  },
+};
+
 export function consejoForDay(day: string, catalog: readonly ConsejoDiario[] = CONSEJOS_DIARIOS): ConsejoDiario {
   const timestamp = Date.parse(`${day}T00:00:00Z`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== day) {
     throw new Error("Fecha de consejo inválida");
   }
+  const fijo = CONSEJOS_FIJOS[day];
+  if (fijo) return catalog.find((tip) => tip.id === fijo.id) ?? fijo;
   const available = catalog.length ? catalog : CONSEJOS_DIARIOS;
   const ordinal = Math.floor(timestamp / DAY_MS);
   const cycle = Math.floor(ordinal / available.length);
