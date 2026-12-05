@@ -88,6 +88,19 @@ export function horaIngresoActualCR(ahora: Date = new Date()): string {
   return HORA_CR.format(ahora);
 }
 
+/** Hora de ingreso escrita por el usuario ("HH:MM" o "HH:MM:SS", 24 h) → "HH:MM:SS"; null si no es válida. */
+export function normalizarHoraIngreso(valor: unknown): string | null {
+  if (typeof valor !== "string") return null;
+  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(valor.trim());
+  return match ? `${match[1]}:${match[2]}:${match[3] ?? "00"}` : null;
+}
+
+/** Hora guardada → valor para un <input type="time"> ("HH:MM"). */
+export function horaIngresoParaInput(hora: string | null | undefined): string {
+  const match = /^(\d{1,2}):(\d{2})/.exec(hora?.trim() ?? "");
+  return match ? `${match[1].padStart(2, "0")}:${match[2]}` : "";
+}
+
 export function formatoHoraIngreso(hora: string | null | undefined): string {
   if (!hora) return "";
   const match = /^(\d{1,2}):(\d{2})/.exec(hora.trim());

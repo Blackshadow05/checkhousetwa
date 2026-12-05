@@ -20,6 +20,7 @@
     "test:sesion-usuario": "node --experimental-strip-types --no-warnings --import ./scripts/ts-alias-loader.mjs scripts/test-usuario-session-tiempo.mjs",
     "test:sesion-status": "node --experimental-strip-types --no-warnings --import ./scripts/ts-alias-loader.mjs scripts/test-session-status.mjs",
     "test:sesion-offline": "node --experimental-strip-types --no-warnings --import ./scripts/ts-alias-loader.mjs scripts/test-offline-session.mjs",
+    "test:eventos-hora": "node --experimental-strip-types --no-warnings --import ./scripts/ts-alias-loader.mjs scripts/test-eventos-hora-ingreso.mjs",
     "test:evidencias": "node --experimental-strip-types --no-warnings --import ./scripts/ts-alias-loader.mjs scripts/test-revision-evidence-edit.mjs"
   },
   "dependencies": {

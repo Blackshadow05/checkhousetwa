@@ -44,6 +44,7 @@ import {
   fechaIngresoActualCR,
   formatoHoraIngreso,
   horaIngresoActualCR,
+  horaIngresoParaInput,
   INGRESO_POR_OPCIONES,
   invitadoAsistio,
   normalizarIngresoPor,
@@ -450,6 +451,7 @@ export function EventosScreen({
   const [editIdInvitado, setEditIdInvitado] = useState("");
   const [editPlaca, setEditPlaca] = useState("");
   const [editIngresoPor, setEditIngresoPor] = useState<IngresoPorOpcion | "">("");
+  const [editHora, setEditHora] = useState("");
   const [mostrarEditarIdentidad, setMostrarEditarIdentidad] = useState(false);
   const [confirmarAnularInline, setConfirmarAnularInline] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -1346,6 +1348,7 @@ export function EventosScreen({
     setEditIngresoPor(
       normalizarIngresoPor(invitado.ingreso_por) ?? config.ingresoPor,
     );
+    setEditHora(horaIngresoParaInput(invitado.hora_ingreso));
     setMostrarEditarIdentidad(false);
     setConfirmarAnularInline(false);
     setEditError("");
@@ -1362,13 +1365,17 @@ export function EventosScreen({
       normalizarIngresoPor(editando.ingreso_por) ?? config.ingresoPor;
     const puestoIgual =
       !invitadoAsistio(editando) || editIngresoPor === puestoOriginal;
-    return !(nombreIgual && idIgual && placaIgual && puestoIgual);
+    const horaIgual =
+      !invitadoAsistio(editando) ||
+      editHora === horaIngresoParaInput(editando.hora_ingreso);
+    return !(nombreIgual && idIgual && placaIgual && puestoIgual && horaIgual);
   }, [
     editando,
     editNombre,
     editIdInvitado,
     editPlaca,
     editIngresoPor,
+    editHora,
     config.ingresoPor,
   ]);
 
@@ -1397,8 +1404,13 @@ export function EventosScreen({
               placa: editPlaca.trim().toUpperCase(),
               ...(marcarIngreso === true
                 ? { marcar_ingreso: true, ingreso_por: puestoActivo }
-                : invitadoAsistio(editando) && puestoActivo
-                  ? { ingreso_por: puestoActivo }
+                : invitadoAsistio(editando)
+                  ? {
+                      ...(puestoActivo ? { ingreso_por: puestoActivo } : {}),
+                      ...(editHora !== horaIngresoParaInput(editando.hora_ingreso)
+                        ? { hora_ingreso: editHora }
+                        : {}),
+                    }
                   : {}),
             },
       );
@@ -2349,6 +2361,20 @@ export function EventosScreen({
             )}
 
             {invitadoAsistio(editando) && (
+              <label className={styles.sheetField}>
+                <span>Hora de ingreso</span>
+                <input
+                  type="time"
+                  className={`${styles.textInput} ${styles.timeInput}`}
+                  required
+                  value={editHora}
+                  disabled={savingEdit}
+                  onChange={(event) => setEditHora(event.target.value)}
+                />
+              </label>
+            )}
+
+            {invitadoAsistio(editando) && (
               <div className={styles.sheetField}>
                 <span>Ingresó por</span>
                 <div
@@ -2425,7 +2451,10 @@ export function EventosScreen({
                     type="button"
                     className={styles.primaryBtn}
                     disabled={
-                      savingEdit || !editNombre.trim() || !hayCambiosEdicion
+                      savingEdit ||
+                      !editNombre.trim() ||
+                      !editHora ||
+                      !hayCambiosEdicion
                     }
                     onClick={() => void guardarEdicion()}
                   >

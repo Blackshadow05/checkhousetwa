@@ -5,6 +5,7 @@ import { desactivarEnlacesEvento } from "@/lib/db/eventos-enlaces";
 import {
   actualizarDatosInvitado,
   actualizarIngresoInvitado,
+  actualizarInvitadoIngresado,
   eliminarInvitadosPorEvento,
   getEventosResumen,
   getInvitadosPorEvento,
@@ -23,6 +24,7 @@ import {
   limpiarOpcional,
   limpiarPlaca,
   limpiarTexto,
+  normalizarHoraIngreso,
   normalizarIngresoPor,
   type EventoResumen,
 } from "@/lib/eventos-invitados";
@@ -224,6 +226,7 @@ export async function editarInvitadoEvento(input: {
   id_invitado?: unknown;
   placa?: unknown;
   ingreso_por?: unknown;
+  hora_ingreso?: unknown;
   marcar_ingreso?: unknown;
 }): Promise<
   { invitado: EventoInvitadoRow; yaRegistrado?: boolean; error: null } | { error: string }
@@ -271,6 +274,18 @@ export async function editarInvitadoEvento(input: {
       const ingresoPor = normalizarIngresoPor(input.ingreso_por);
       if (!ingresoPor) return { error: "Selecciona Puesto 1 o Puesto 2." };
       cambios.ingreso_por = ingresoPor;
+    }
+
+    // Corregir la hora solo aplica a quien ya ingresó (no al marcar ni anular).
+    if (input.hora_ingreso !== undefined && input.marcar_ingreso === undefined) {
+      const hora = normalizarHoraIngreso(input.hora_ingreso);
+      if (!hora) return { error: "Escribe una hora de ingreso válida." };
+      cambios.hora_ingreso = hora;
+      const invitado = await actualizarInvitadoIngresado(session.client, input.id, cambios);
+      if (!invitado) {
+        return { error: "Este invitado ya no tiene un ingreso registrado." };
+      }
+      return { invitado, error: null };
     }
 
     const resultado = await actualizarDatosInvitado(
