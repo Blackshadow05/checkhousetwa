@@ -9,16 +9,14 @@ import { LoginForm } from "@/components/auth/login-form";
 import { createPantalla } from "@/app/actions/pantallas";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { CASITAS, ESTADOS_PANTALLA, ESTADO_PANTALLA_LABELS, UBICACIONES, actualizarNotasPantallas, estadoPorPuntos, habitaciones, ubicacionLabel, validarPantalla, type PantallaEstado, type PantallaInput } from "@/lib/pantallas";
-import { analyzePantalla } from "@/lib/pantalla-analyzer";
-import type { PantallaDetection } from "@/lib/pantalla-detection";
-import { triagePuntosConJev } from "@/lib/pantalla-jev";
+import { withTimeout } from "@/lib/async-guards";
 import styles from "./pantalla-form.module.css";
 import { prepareRevisionPhoto } from "@/lib/revision-photos";
 import { uploadPantalla } from "@/lib/pantallas-upload";
 import { useOnline } from "@/lib/use-online";
 import type { UsuarioShell } from "@/types/database";
 
-type Photo = { id: string; blob: Blob; preview: string; ubicacion: string; estado: PantallaEstado | ""; puntos: number | null; detection?: PantallaDetection; analysisError?: string; aiNotice?: string; url?: string };
+type Photo = { id: string; blob: Blob; preview: string; ubicacion: string; estado: PantallaEstado | ""; puntos: number | null; url?: string };
 type ClassificationFlow = {
   photo: Photo;
   step: "estado" | "habitacion";
@@ -57,15 +55,6 @@ function safeArea(side: "top" | "right" | "bottom" | "left") {
   }[side]) || 0;
   probe.remove();
   return value;
-}
-
-function detectionSummary(detection?: PantallaDetection) {
-  const points = detection?.points ?? [];
-  const seguros = points.filter(point => point.confidence === "seguro").length;
-  const dudosos = points.length - seguros;
-  const conteo = `Se detectaron ${seguros} ${seguros === 1 ? "punto" : "puntos"}.`;
-  if (!dudosos) return `${conteo} Revisa las marcas y corrige el número si hace falta.`;
-  return `${conteo} ${dudosos === 1 ? "La marca ámbar es dudosa y no se contó" : `Las ${dudosos} marcas ámbar son dudosas y no se contaron`}; corrige el número si hace falta.`;
 }
 
 function closePhotoViewer(viewer: PhotoSwipe | null) {
@@ -158,39 +147,7 @@ export function PantallaForm({ active = true, session, onSaved, onClose }: { act
       controller.signal.throwIfAborted();
       const photo: Photo = { ...prepared, preview: URL.createObjectURL(prepared.blob), ubicacion: previous?.ubicacion || "", estado: "", puntos: null };
       draftPreview.current = photo.preview;
-      setProgress("Buscando puntos blancos en la pantalla…");
-      try {
-        // Analyze before upload compression can erase faint spots or create artifacts.
-        photo.detection = await analyzePantalla(file, controller.signal);
-        const dudosos = photo.detection.points.filter(point => point.confidence === "dudoso");
-        photo.puntos = photo.detection.points.length - dudosos.length;
-        if (photo.detection.noScreen) {
-          photo.estado = "no hay pantalla";
-          photo.puntos = null;
-          photo.analysisError = "No encontramos una pantalla en la foto. Si sí hay una, cambia el estado o tómala de frente con toda la pantalla visible.";
-        } else if (photo.detection.screenFound) photo.estado = estadoPorPuntos(photo.puntos);
-        else photo.analysisError = "No pudimos delimitar la pantalla. Revisa las marcas y selecciona el estado, o toma una foto más cercana.";
-        if (dudosos.length && online && !photo.detection.noScreen) {
-          setProgress("La IA está valorando los puntos dudosos…");
-          try {
-            const triage = await triagePuntosConJev(dudosos, controller.signal);
-            if (triage.confirmed.length + triage.uncertain.length) {
-              const confirmed = new Set(triage.confirmed.map(point => `${point.x}:${point.y}`));
-              photo.detection = { ...photo.detection, points: photo.detection.points.map(point => confirmed.has(`${point.x}:${point.y}`) ? { ...point, confidence: "seguro" as const } : point) };
-              photo.puntos = (photo.puntos ?? 0) + triage.confirmed.length;
-              const descartados = triage.uncertain.length;
-              if (descartados > 0) photo.aiNotice = descartados === 1 ? "La IA descartó 1 punto dudoso por su forma o brillo." : `La IA descartó ${descartados} puntos dudosos por su forma o brillo.`;
-              if (photo.detection.screenFound) photo.estado = estadoPorPuntos(photo.puntos);
-            }
-          } catch (e) {
-            controller.signal.throwIfAborted();
-            photo.aiNotice = e instanceof Error ? e.message : "La revisión con IA no estuvo disponible. Se conserva el conteo local.";
-          }
-        }
-      } catch (e) {
-        controller.signal.throwIfAborted();
-        photo.analysisError = e instanceof Error ? e.message : "No pudimos analizar la foto. Clasifícala manualmente.";
-      }
+      // Classification is manual: the user counts the white dots on the preview.
       controller.signal.throwIfAborted();
       setClassification({ photo, step: "habitacion", estado: photo.estado, ubicacion: photo.ubicacion, puntos: photo.puntos === null ? "" : String(photo.puntos), replaceId: previous?.id, isDraft: true });
     } catch (e) {
@@ -303,7 +260,8 @@ export function PantallaForm({ active = true, session, onSaved, onClose }: { act
     if (!online) { setError("Conéctate a internet para guardar. Puedes seguir completando el formulario."); return; }
     saving.current = true; setBusy(true); setError("");
     try {
-      const session = await checkCurrentUsuario();
+      setProgress("Comprobando sesión…");
+      const session = await withTimeout(checkCurrentUsuario(), 20_000, "No se pudo comprobar tu sesión: la conexión está lenta. Intenta guardar de nuevo.");
       if (session.status === "transient_error") {
         throw new Error("No se pudo comprobar tu sesión por un fallo temporal de red. Intenta guardar de nuevo.");
       }
@@ -319,7 +277,7 @@ export function PantallaForm({ active = true, session, onSaved, onClose }: { act
         uploaded.push({ url, ubicacion: photo.ubicacion, estado: photo.estado, puntos: photo.puntos });
       }
       setProgress("Guardando registro…");
-      const result = await createPantalla({ ...input, fotos: uploaded });
+      const result = await withTimeout(createPantalla({ ...input, fotos: uploaded }), 45_000, "El guardado tardó demasiado y no pudimos confirmarlo. Revisa el historial antes de volver a guardar.");
       if (!result.saved) throw new Error(result.error || "No se pudo guardar.");
       onSaved(result.warning || (tipo === "movimiento" ? "Movimiento guardado." : "Reporte guardado."));
     } catch (e) { setError(e instanceof Error ? e.message : "No se pudo confirmar el guardado. Consulta el historial antes de reintentar."); }
@@ -395,11 +353,9 @@ export function PantallaForm({ active = true, session, onSaved, onClose }: { act
         {classification.step === "estado" ? <>
           <div className={styles.preview}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={classificationPhoto.preview} alt={`Pantalla de ${classification.ubicacion}, con ${classificationPhoto.detection?.points.length ?? 0} marcas automáticas`} />
-            {classificationPhoto.detection?.points.map((point, index) => <span key={index} className={`${styles.marker}${point.confidence === "dudoso" ? ` ${styles.dudoso}` : ""}`} style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} aria-hidden>{index + 1}</span>)}
+            <img src={classificationPhoto.preview} alt={`Pantalla de ${classification.ubicacion}`} />
           </div>
-          {classificationPhoto.analysisError ? <p className="pantalla-notice" role="status">{classificationPhoto.analysisError}</p> : <p className="sheet-description" role="status">{detectionSummary(classificationPhoto.detection)}</p>}
-          {classificationPhoto.aiNotice ? <p className="pantalla-notice" role="status">{classificationPhoto.aiNotice}</p> : null}
+          <p className="sheet-description">Cuenta los puntos blancos que ves en la pantalla y selecciona el estado.</p>
           <label>Puntos blancos<input name="puntos-blancos" aria-label="Puntos blancos" type="number" inputMode="numeric" min={0} max={999} step={1} value={classification.puntos} placeholder="Sin contar" onChange={e => {
             const value = e.target.value;
             setClassification(current => current ? {
