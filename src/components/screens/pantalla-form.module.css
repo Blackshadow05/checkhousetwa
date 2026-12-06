@@ -6,3 +6,29 @@
 .statusOptions { grid-template-columns: 1fr 1fr; }
 .statusOptions button:last-child { grid-column: 1 / -1; }
 @media (prefers-reduced-motion: reduce) { .marker { transition: none; } }
+/* Floating notice so preparing/uploading photos never looks frozen. */
+.progressToast {
+  position: fixed;
+  left: max(14px, env(safe-area-inset-left));
+  right: max(14px, env(safe-area-inset-right));
+  bottom: calc(83px + env(safe-area-inset-bottom));
+  z-index: 45;
+  max-width: 490px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: 0 10px 34px #0000003d;
+  animation: progressToastIn 260ms cubic-bezier(.2, .9, .3, 1.15) both;
+}
+.progressCopy { display: grid; gap: 4px; min-width: 0; flex: 1; }
+.progressCopy strong { font-size: 0.875rem; }
+.progressCopy small { font-size: 0.75rem; opacity: .85; }
+.progressBar { display: block; height: 6px; border-radius: 6px; background: color-mix(in srgb, var(--primary-foreground) 25%, transparent); overflow: hidden; }
+.progressBar span { display: block; height: 100%; border-radius: inherit; background: var(--primary-foreground); transition: width 200ms ease; }
+@keyframes progressToastIn { from { opacity: 0; transform: translateY(16px); } }
+@media (prefers-reduced-motion: reduce) { .progressToast { animation: none; } .progressBar span { transition: none; } }
