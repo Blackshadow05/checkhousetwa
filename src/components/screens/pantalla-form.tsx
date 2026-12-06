@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Camera, ChevronLeft, ImagePlus, Maximize2, Pencil, Trash2 } from "lucide-react";
+import { ArrowLeft, Camera, ChevronLeft, ImagePlus, LoaderCircle, Maximize2, Pencil, Trash2 } from "lucide-react";
 import PhotoSwipe from "photoswipe";
 import type { SlideData } from "photoswipe";
 import "photoswipe/style.css";
@@ -12,7 +12,7 @@ import { CASITAS, ESTADOS_PANTALLA, ESTADO_PANTALLA_LABELS, UBICACIONES, actuali
 import { withTimeout } from "@/lib/async-guards";
 import styles from "./pantalla-form.module.css";
 import { prepareRevisionPhoto } from "@/lib/revision-photos";
-import { uploadPantalla } from "@/lib/pantallas-upload";
+import { progresoSubida, uploadPantalla } from "@/lib/pantallas-upload";
 import { useOnline } from "@/lib/use-online";
 import type { UsuarioShell } from "@/types/database";
 
@@ -76,6 +76,7 @@ export function PantallaForm({ active = true, session, onSaved, onClose }: { act
   useEffect(() => { photosRef.current = photos; }, [photos]);
   const [busy, setBusy] = useState(false); const saving = useRef(false);
   const [error, setError] = useState(""); const [progress, setProgress] = useState("");
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const [classification, setClassification] = useState<ClassificationFlow | null>(null);
   const [photoToDelete, setPhotoToDelete] = useState<Photo | null>(null);
   const draftPreview = useRef<string | null>(null);
@@ -272,16 +273,18 @@ export function PantallaForm({ active = true, session, onSaved, onClose }: { act
       const uploaded = [];
       if (tipo === "reporte") for (const [index, photo] of photos.entries()) {
         setProgress(`Subiendo foto ${index + 1} de ${photos.length}…`);
-        const url = photo.url || await uploadPantalla(photo.blob, casita, index + 1);
+        setUploadPercent(progresoSubida(index, photos.length, photo.url ? 1 : 0));
+        const url = photo.url || await uploadPantalla(photo.blob, casita, index + 1, fraction => setUploadPercent(progresoSubida(index, photos.length, fraction)));
         setPhotos(old => old.map(p => p.id === photo.id ? { ...p, url } : p));
         uploaded.push({ url, ubicacion: photo.ubicacion, estado: photo.estado, puntos: photo.puntos });
       }
+      setUploadPercent(null);
       setProgress("Guardando registro…");
       const result = await withTimeout(createPantalla({ ...input, fotos: uploaded }), 45_000, "El guardado tardó demasiado y no pudimos confirmarlo. Revisa el historial antes de volver a guardar.");
       if (!result.saved) throw new Error(result.error || "No se pudo guardar.");
       onSaved(result.warning || (tipo === "movimiento" ? "Movimiento guardado." : "Reporte guardado."));
     } catch (e) { setError(e instanceof Error ? e.message : "No se pudo confirmar el guardado. Consulta el historial antes de reintentar."); }
-    finally { saving.current = false; setBusy(false); setProgress(""); }
+    finally { saving.current = false; setBusy(false); setProgress(""); setUploadPercent(null); }
   }
   function locationFields(side: "origen" | "destino") {
     const value = side === "origen" ? origen : destino; const room = side === "origen" ? origenRoom : destinoRoom;
@@ -338,7 +341,16 @@ export function PantallaForm({ active = true, session, onSaved, onClose }: { act
         <button className="pantalla-primary" disabled={!online} type="submit">Guardar {tipo === "movimiento" ? "movimiento" : "reporte"}</button>
       </fieldset>
     </form>}
-    {progress && <p role="status">{progress}</p>}{error && <p className="pantalla-error" role="alert">{error}</p>}
+    {progress && <div className={styles.progressToast} role="status" aria-live="polite">
+      <LoaderCircle size={22} className="revision-spinner" aria-hidden />
+      <span className={styles.progressCopy}>
+        <strong>{progress}</strong>
+        {uploadPercent !== null ? <>
+          <span className={styles.progressBar} aria-hidden><span style={{ width: `${uploadPercent}%` }} /></span>
+          <small>{uploadPercent}% · No cierres la app</small>
+        </> : <small>Espera un momento…</small>}
+      </span>
+    </div>}{error && <p className="pantalla-error" role="alert">{error}</p>}
     <BottomSheet
       open={Boolean(classification && classificationPhoto)}
       onClose={closeClassification}
