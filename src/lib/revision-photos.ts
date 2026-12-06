@@ -1,6 +1,10 @@
 import { MAX_PHOTO_BYTES, type RevisionPhoto } from "@/lib/revision-form";
 import { evidenceDateMark, evidenceFileName } from "@/lib/revision-evidence";
 import { createUuid } from "@/lib/uuid";
+import { withTimeout } from "@/lib/async-guards";
+
+// Some phones never settle decode()/toBlob() on huge photos or under memory pressure.
+const PHOTO_STEP_TIMEOUT_MS = 20_000;
 import { revisionPhotoDimensions, revisionPhotoEncoding, revisionPhotoExtension } from "@/lib/revision-photo-format";
 
 export function revisionShareFiles(photos: RevisionPhoto[], casita: string) {
@@ -25,7 +29,7 @@ export async function prepareRevisionPhotoWith<T>(file: File, extra: (image: HTM
   try {
     const image = new Image();
     image.src = source;
-    await image.decode();
+    await withTimeout(image.decode(), PHOTO_STEP_TIMEOUT_MS, "photo-decode");
     let value: T | null = null;
     try { value = extra(image); } catch { value = null; }
     const encoding = revisionPhotoEncoding(navigator.userAgent);
@@ -38,9 +42,9 @@ export async function prepareRevisionPhotoWith<T>(file: File, extra: (image: HTM
     context.fillStyle = "#ffffff";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob>((resolve, reject) => {
+    const blob = await withTimeout(new Promise<Blob>((resolve, reject) => {
       canvas.toBlob((value) => value ? resolve(value) : reject(new Error("photo-conversion")), encoding.type, encoding.quality);
-    });
+    }), PHOTO_STEP_TIMEOUT_MS, "photo-conversion");
     // Unsupported encoders can silently produce PNG; never mislabel those bytes.
     if (blob.type !== encoding.type) throw new Error("photo-format");
     if (blob.size > MAX_PHOTO_BYTES) throw new Error("photo-size");
