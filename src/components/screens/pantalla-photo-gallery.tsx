@@ -1,11 +1,18 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Maximize2 } from "lucide-react";
+import { ArrowLeftRight, Camera, Hash, Maximize2 } from "lucide-react";
 import PhotoSwipe from "photoswipe";
 import "photoswipe/style.css";
-import { ESTADO_PANTALLA_LABELS, type PantallaEstado, type PantallaFoto } from "@/lib/pantallas";
+import { fechaAbreviada } from "@/lib/fechas";
+import { ESTADO_PANTALLA_LABELS, pantallaTime, type PantallaEstado, type PantallaFoto, type PantallaHabitacionAviso } from "@/lib/pantallas";
 import styles from "./pantalla-photo-gallery.module.css";
+
+export type GalleryPhoto = PantallaFoto & {
+  reporte_id?: number;
+  fecha_hora?: string;
+  nombre_usuario?: string;
+};
 
 const DOWNLOAD_ICON = '<svg class="pswp__icn pswp__icn--custom" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 5v15m-6-6 6 6 6-6M7 22v5h18v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -15,11 +22,24 @@ function closeViewer(viewer: PhotoSwipe | null) {
   else viewer.on("openingAnimationEnd", () => viewer.close());
 }
 
-export function PantallaPhotoGallery({ photos, casita, reportId, active }: {
-  photos: PantallaFoto[];
+export function PantallaPhotoGallery({
+  photos,
+  casita,
+  reportId,
+  active,
+  notices,
+  showDates = false,
+  compact = false,
+  onEditCode,
+}: {
+  photos: GalleryPhoto[];
   casita: number | null;
   reportId: number;
   active: boolean;
+  notices?: PantallaHabitacionAviso[];
+  showDates?: boolean;
+  compact?: boolean;
+  onEditCode?: (photo: GalleryPhoto) => void;
 }) {
   const thumbnails = useRef<(HTMLImageElement | null)[]>([]);
   const viewerRef = useRef<PhotoSwipe | null>(null);
@@ -109,7 +129,12 @@ export function PantallaPhotoGallery({ photos, casita, reportId, active }: {
             const photo = photos[photoIndex];
             if (!photo) return;
             const estadoTexto = ESTADO_PANTALLA_LABELS[photo.estado as PantallaEstado] || photo.estado;
-            caption.textContent = `Casita ${casita} · ${photo.ubicacion} · ${estadoTexto}`;
+            const puntosTexto = photo.puntos != null && photo.estado !== "no hay pantalla" && photo.estado !== "en buen estado"
+              ? ` · ${photo.puntos} ${photo.puntos === 1 ? "punto" : "puntos"}`
+              : "";
+            const codigoTexto = photo.codigo ? ` · Código #${photo.codigo}` : "";
+            const fechaTexto = photo.fecha_hora ? ` · ${pantallaTime(photo.fecha_hora)}` : "";
+            caption.textContent = `Casita ${casita} · ${photo.ubicacion}${codigoTexto} · ${estadoTexto}${puntosTexto}${fechaTexto}`;
             if (status) status.textContent = "";
             prefetchController?.abort();
             if (!blobCache.has(photo.url) && navigator.onLine && typeof navigator.share === "function") {
@@ -187,14 +212,54 @@ export function PantallaPhotoGallery({ photos, casita, reportId, active }: {
     viewer.element?.setAttribute("aria-label", `Fotos del reporte de pantallas de casita ${casita}`);
   };
 
+  if (compact) {
+    if (!photos.length) return null;
+    return <button type="button" className={styles.compactTrigger} onClick={() => openPhoto(0)}>
+      <Camera size={16} aria-hidden="true" />
+      <span>{photos.length === 1 ? `Ver foto (${photos[0].ubicacion})` : `Ver ${photos.length} fotos`}</span>
+    </button>;
+  }
+
   return <div className={`pantalla-photos ${styles.gallery}`}>
-    {photos.map((photo, index) => <figure key={`${photo.url}-${index}`}>
+    {photos.map((photo, index) => <figure key={`${photo.url}-${photo.ubicacion}-${index}`}>
       <button type="button" className={styles.open} onClick={() => openPhoto(index)} aria-label={`Abrir foto de ${photo.ubicacion}, casita ${casita}: ${photo.estado}`}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img ref={(image) => { thumbnails.current[index] = image; }} src={photo.url} alt={`${photo.ubicacion}: ${photo.estado}`} loading="lazy" crossOrigin="anonymous" />
         <span className={styles.expand} aria-hidden="true"><Maximize2 size={16} /></span>
       </button>
-      <figcaption><strong>{photo.ubicacion}</strong><span className={["defectuosa", "moderada", "grave"].includes(photo.estado) ? "pantalla-bad" : ""}>{ESTADO_PANTALLA_LABELS[photo.estado as PantallaEstado] || photo.estado}{photo.puntos != null && photo.estado !== "no hay pantalla" && photo.estado !== "en buen estado" ? ` · ${photo.puntos} ${photo.puntos === 1 ? "punto" : "puntos"}` : ""}</span></figcaption>
+      <figcaption>
+        <strong>{photo.ubicacion}</strong>
+        <span className={["defectuosa", "moderada", "grave"].includes(photo.estado) ? "pantalla-bad" : ""}>{ESTADO_PANTALLA_LABELS[photo.estado as PantallaEstado] || photo.estado}{photo.puntos != null && photo.estado !== "no hay pantalla" && photo.estado !== "en buen estado" ? ` · ${photo.puntos} ${photo.puntos === 1 ? "punto" : "puntos"}` : ""}</span>
+        {showDates && photo.fecha_hora && <small className={styles.photoDate}>{photo.reporte_id && photo.reporte_id !== reportId ? `Anterior · ${fechaAbreviada(photo.fecha_hora)}` : `Actual · ${fechaAbreviada(photo.fecha_hora)}`}</small>}
+        {photo.estado !== "no hay pantalla" && (
+          onEditCode
+            ? <button
+                type="button"
+                className={styles.codeButton}
+                data-assigned={photo.codigo ? "true" : "false"}
+                onClick={() => onEditCode(photo)}
+                aria-label={photo.codigo ? `Código ${photo.codigo} de ${photo.ubicacion}, Casita ${casita}. Editar o rastrear` : `Agregar código a ${photo.ubicacion}, Casita ${casita}`}
+              >
+                <Hash size={13} aria-hidden="true" />
+                <span>{photo.codigo || "Agregar código"}</span>
+              </button>
+            : photo.codigo
+              ? <span className={styles.codeStatic}><Hash size={12} aria-hidden="true" />{photo.codigo}</span>
+              : null
+        )}
+      </figcaption>
+    </figure>)}
+    {notices?.map(notice => <figure key={`notice-${notice.ubicacion}`} className={styles.noticeFigure}>
+      <div className={styles.noticeTile} data-kind={notice.tipo}>
+        <ArrowLeftRight size={20} aria-hidden="true" />
+        <span>{notice.tipo === "movida_fuera" ? "Pantalla movida" : "Pendiente foto"}</span>
+      </div>
+      <figcaption>
+        <strong>{notice.ubicacion}</strong>
+        {notice.codigo && <span className={styles.codeStatic}><Hash size={12} aria-hidden="true" />{notice.codigo}</span>}
+        <span className={styles.noticeDetail}>{notice.detalle}</span>
+        <small className={styles.photoDate}>{fechaAbreviada(notice.fecha_hora)}</small>
+      </figcaption>
     </figure>)}
   </div>;
 }

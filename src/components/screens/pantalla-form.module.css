@@ -1,4 +1,32 @@
 .photoActions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.roomList { display: grid; gap: 10px; margin: 12px 0; }
+.roomCard { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); min-width: 0; }
+.roomCard[data-state="nueva"] { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
+.roomRow { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-width: 0; }
+.roomInfo { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.existingThumb { display: block; width: 52px; height: 52px; flex-shrink: 0; object-fit: cover; border-radius: 10px; background: var(--secondary); }
+.roomCopy { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.roomHead { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.roomHead strong { font-size: 14px; font-weight: 650; }
+.roomMeta { color: var(--muted-foreground); font-size: 12px; line-height: 1.35; }
+.roomBadge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--secondary); color: var(--muted-foreground); font-size: 11px; font-weight: 650; }
+.roomBadge[data-state="nueva"] { background: color-mix(in srgb, var(--primary) 16%, var(--card)); color: var(--primary); }
+.roomBadge[data-state="actual"] { background: var(--secondary); color: var(--foreground); }
+.roomBadge[data-state="aviso"] { background: var(--amber-bg); color: var(--amber-text); }
+.roomBadge[data-state="codigo"] { gap: 2px; background: var(--secondary); color: var(--foreground); border: 1px solid var(--border); }
+.roomActions { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.9fr); gap: 8px; }
+.roomActionBtn { width: 100%; min-height: 44px; border: 1px dashed var(--primary); border-radius: 12px; background: var(--background); color: var(--primary); font-size: 13px; padding: 6px 10px; }
+.keepSummary { margin: 8px 0 4px; padding: 10px 12px; border-radius: 12px; background: var(--secondary); color: var(--foreground); font-size: 12px; }
+.codeLabel { margin: 0; }
+.quickCodes { display: grid; gap: 6px; margin-top: 10px; }
+.quickCodeList { display: flex; flex-wrap: wrap; gap: 6px; }
+.quickCodeBtn { min-height: 44px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--background); color: var(--foreground); font-size: 13px; }
+.quickCodeBtn[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, var(--card)); color: var(--primary); }
+.codeWarning { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--amber-bg); color: var(--amber-text); font-size: 12px; font-weight: 500; }
+@media (max-width: 360px) {
+  .roomRow { grid-template-columns: 48px minmax(0, 1fr) auto; gap: 7px; }
+  .roomActions { grid-template-columns: 1fr 1fr; }
+}
 .preview { position: relative; width: 100%; max-width: 440px; margin: 0 auto 12px; overflow: hidden; border-radius: 12px; background: #141414; }
 .preview img { display: block; width: 100%; height: auto; }
 .marker { position: absolute; display: grid; place-items: center; width: 24px; height: 24px; transform: translate(-50%, -50%); border: 2px solid #a3ff89; border-radius: 50%; background: #10251199; color: white; text-shadow: 0 1px 2px black; font-size: 11px; font-weight: 700; pointer-events: none; }

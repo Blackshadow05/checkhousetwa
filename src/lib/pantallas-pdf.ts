@@ -191,7 +191,8 @@ export async function createPantallasPdf(reports: PantallaReport[], { signal, on
       }
       const px = photoStart + photoNumber * (photoWidth + GAP);
       const estadoTexto = ESTADO_PANTALLA_LABELS[photo.estado as PantallaEstado] || photo.estado;
-      const captionText = photo.ubicacion ? `${photo.ubicacion} · ${estadoTexto}` : estadoTexto;
+      const codigoTexto = photo.codigo ? ` · #${photo.codigo}` : "";
+      const captionText = photo.ubicacion ? `${photo.ubicacion}${codigoTexto} · ${estadoTexto}` : estadoTexto;
       const state = wrap(captionText, regular, 7.5, photoWidth);
       const imageHeight = Math.max(24, ROW_HEIGHT - 22 - state.length * 9.5);
       const imageTop = top - 8;

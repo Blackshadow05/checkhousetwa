@@ -304,7 +304,8 @@ export type Database = {
       eliminar_revisiones_superadmin: { Args: { p_actor_id: number; p_auth_user_id: string; p_session_id: string; p_challenge_id: string; p_ids: string[]; p_ip: string | null }; Returns: RegistroEliminado[] };
       ajustar_inventario_pantalla: { Args: { p_ubicacion: string; p_habitacion: string; p_delta: number }; Returns: undefined };
       set_inventario_pantalla: { Args: { p_ubicacion: string; p_habitacion: string; p_cantidad: number }; Returns: undefined };
-      registrar_movimiento_pantalla: { Args: { p_nombre_usuario: string; p_fecha_hora: string; p_notas: string; p_origen_ubicacion: string; p_origen_habitacion: string; p_destino_ubicacion: string; p_destino_habitacion: string }; Returns: PantallaReport };
+      registrar_movimiento_pantalla: { Args: { p_nombre_usuario: string; p_fecha_hora: string; p_notas: string; p_origen_ubicacion: string; p_origen_habitacion: string; p_destino_ubicacion: string; p_destino_habitacion: string; p_codigo_pantalla?: string | null }; Returns: PantallaReport };
+      asignar_codigo_pantalla: { Args: { p_reporte_id: number; p_ubicacion: string | null; p_codigo: string | null }; Returns: PantallaReport };
       editar_campo_revision_casita: { Args: { p_id: string; p_editor_id: number; p_campo: string; p_esperado: string | null; p_nuevo: string | null }; Returns: RevisionCasita };
       verificar_credenciales_usuario: { Args: { p_usuario: string; p_password: string; p_ip?: string | null }; Returns: Json };
       topic_revisiones_casitas: { Args: Record<string, never>; Returns: string | null };

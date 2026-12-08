@@ -49,3 +49,85 @@
 }
 
 .caption p + p { margin-top: 6px; color: #c9d4c4; }
+
+.photoDate {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.noticeTile {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.noticeTile[data-kind="reemplazada"] {
+  border-color: color-mix(in srgb, var(--amber-text) 45%, transparent);
+  background: var(--amber-bg);
+  color: var(--amber-text);
+}
+
+.noticeDetail {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.compactTrigger {
+  margin-top: 8px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.codeButton {
+  width: 100%;
+  margin-top: 6px;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 650;
+  gap: 4px;
+  justify-content: center;
+  border: 1px dashed var(--primary);
+  background: var(--background);
+  color: var(--primary);
+}
+
+.codeButton[data-assigned="true"] {
+  border-style: solid;
+  border-color: var(--border);
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.codeStatic {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--foreground);
+  font-size: 11px;
+  font-weight: 650;
+}
