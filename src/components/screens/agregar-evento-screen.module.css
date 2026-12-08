@@ -114,6 +114,90 @@
   color: var(--muted-foreground);
 }
 
+.existingModeMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.warnNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: var(--amber-bg);
+  color: var(--amber-text);
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+.warnNotice svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* Segmented Tipo selector (Invitados / Proveedores) */
+.tipoBlock {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+}
+
+.tipoLabel {
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--muted-foreground);
+  text-align: center;
+}
+
+.tipoSelector {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  width: 100%;
+  padding: 4px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--secondary);
+}
+
+.screen .tipoOption {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 14px;
+  font-weight: 650;
+  gap: 7px;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.screen .tipoOption[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--primary);
+  border-color: color-mix(in oklab, var(--primary) 28%, var(--border));
+  box-shadow: 0 1px 4px #00000014;
+}
+
+.screen .tipoOption[data-tipo="proveedor"][aria-pressed="true"] {
+  background: var(--card);
+  color: var(--blue-text);
+  border-color: color-mix(in oklab, var(--blue-text) 34%, var(--border));
+}
+
 .screen .editEventBtn {
   flex-shrink: 0;
   min-height: 44px;
@@ -150,12 +234,21 @@
 .startCopy {
   display: grid;
   gap: 4px;
-  max-width: 340px;
+  width: 100%;
+  max-width: 380px;
+  min-width: 0;
 }
 
 .startCopy h2 {
   margin: 0;
   font-size: 19px;
+  line-height: 1.3;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.headingEventName {
+  color: var(--primary);
 }
 
 .startCopy p {
@@ -178,7 +271,8 @@
 
 .screen .primary,
 .screen .secondary,
-.screen .ghost {
+.screen .ghost,
+.screen .cancelBtn {
   width: 100%;
   min-height: 52px;
   padding: 12px 18px;
@@ -202,6 +296,12 @@
   background: transparent;
   color: var(--muted-foreground);
   border: 1px dashed var(--border);
+}
+
+.screen .cancelBtn {
+  background: transparent;
+  color: var(--rose-text);
+  border: 1px solid color-mix(in oklab, var(--rose-text) 28%, var(--border));
 }
 
 .preview {
@@ -383,7 +483,7 @@
 .statChip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   padding: 5px 11px;
   border-radius: 999px;
   background: var(--secondary);
@@ -391,6 +491,16 @@
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.statChip[data-tipo="invitado"] {
+  background: var(--sage-bg);
+  color: var(--sage-text);
+}
+
+.statChip[data-tipo="proveedor"] {
+  background: var(--blue-bg);
+  color: var(--blue-text);
 }
 
 .doubtChip {
@@ -406,15 +516,78 @@
   font-variant-numeric: tabular-nums;
 }
 
+.screen .dupStatBtn {
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--alert-border);
+  background: var(--alert-bg);
+  color: var(--alert-text);
+  font-size: 13px;
+  font-weight: 700;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Duplicate warning banner at top of review */
+.dupBanner {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: 18px;
+  border: 1.5px solid var(--alert-border);
+  background: var(--alert-bg);
+  color: var(--alert-text);
+}
+
+.dupBannerCopy {
+  display: grid;
+  gap: 4px;
+}
+
+.dupBannerTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.dupBannerTitle svg {
+  flex-shrink: 0;
+}
+
+.dupBannerCopy p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  opacity: 0.92;
+}
+
+.screen .dupBannerBtn {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 13px;
+  background: var(--alert-text);
+  color: var(--alert-bg);
+  font-size: 14px;
+  font-weight: 700;
+}
+
 .filterRow {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 7px;
   margin-top: 12px;
 }
 
 .screen .filterPill {
+  min-width: 0;
   min-height: 44px;
-  padding: 6px 14px;
+  padding: 6px 13px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--card);
@@ -433,6 +606,35 @@
   border-color: var(--destructive);
   background: var(--destructive);
   color: #fff;
+}
+
+.emptyFilterCard {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 20px 16px;
+  border: 1px dashed var(--border);
+  border-radius: 18px;
+  background: var(--card);
+  text-align: center;
+}
+
+.emptyFilterCard p {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.screen .emptyFilterBtn {
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 12px;
+  background: var(--secondary);
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 650;
 }
 
 .guestList {
@@ -458,11 +660,84 @@
   background: color-mix(in oklab, var(--rose-bg) 52%, var(--card));
 }
 
+.guestCard[data-duplicate="true"] {
+  border-color: var(--alert-border);
+  background: color-mix(in oklab, var(--alert-bg) 32%, var(--card));
+}
+
 .guestHead {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.guestMetaBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.screen .dupCardChip {
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--alert-border);
+  background: var(--alert-bg);
+  color: var(--alert-text);
+  font-size: 12px;
+  font-weight: 700;
+  gap: 5px;
+}
+
+.replaceBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--teal-bg);
+  color: var(--teal-text);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.cardTipoToggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--secondary);
+}
+
+.screen .cardTipoBtn {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.screen .cardTipoBtn[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--primary);
+  border-color: color-mix(in oklab, var(--primary) 26%, var(--border));
+  box-shadow: 0 1px 3px #00000012;
+}
+
+.screen .cardTipoBtn[data-tipo="proveedor"][aria-pressed="true"] {
+  background: var(--card);
+  color: var(--blue-text);
+  border-color: color-mix(in oklab, var(--blue-text) 32%, var(--border));
 }
 
 .guestIndex {
@@ -562,11 +837,41 @@
   line-height: 1.35;
 }
 
+.scanMoreCard {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 15px 14px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--card);
+}
+
+.scanMoreHead {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.screen .scanMoreHead h2 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.scanMoreHead p {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 .extraActions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  margin-top: 14px;
 }
 
 .screen .extraBtn {
@@ -575,7 +880,7 @@
   padding: 10px 12px;
   border-radius: 14px;
   border: 1px solid var(--border);
-  background: var(--card);
+  background: var(--background);
   color: var(--foreground);
   font-size: 13px;
   font-weight: 600;
@@ -607,6 +912,14 @@
   color: var(--destructive);
   font-size: 12px;
   font-weight: 600;
+  text-align: center;
+}
+
+.barDupHint {
+  margin: 0;
+  color: var(--alert-text);
+  font-size: 12.5px;
+  font-weight: 650;
   text-align: center;
 }
 
@@ -741,6 +1054,32 @@
   font-variant-numeric: tabular-nums;
 }
 
+.existingSubMeta {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  opacity: 0.9;
+}
+
+.existingActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.screen .addMoreEventBtn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in oklab, var(--primary) 26%, var(--border));
+  background: var(--secondary);
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 650;
+  gap: 6px;
+}
+
 .screen .deleteEventBtn {
   min-width: 44px;
   min-height: 44px;
@@ -749,6 +1088,208 @@
   border: 1px solid color-mix(in oklab, var(--rose-text) 22%, var(--border));
   background: var(--rose-bg);
   color: var(--rose-text);
+}
+
+/* Duplicate resolver BottomSheet */
+.dupSheet {
+  display: grid;
+  gap: 14px;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+
+.dupSheetIntro {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.dupSheetIntro strong {
+  color: var(--foreground);
+}
+
+.dupGroupList {
+  display: grid;
+  gap: 14px;
+}
+
+.dupGroup {
+  display: grid;
+  gap: 9px;
+  padding: 12px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: var(--background);
+}
+
+.dupGroupHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dupReasonBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--alert-bg);
+  color: var(--alert-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dupGroupStep {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.dupCandidateList {
+  display: grid;
+  gap: 8px;
+}
+
+.screen .dupCandidateBtn {
+  display: grid;
+  justify-items: stretch;
+  align-items: start;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  min-height: 52px;
+  padding: 13px 14px;
+  border-radius: 15px;
+  border: 1.5px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  text-align: left;
+  font-weight: 500;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 140ms ease;
+}
+
+.screen .dupCandidateBtn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.screen .dupCandidateBtn[data-origin="existente"] {
+  border-color: color-mix(in oklab, var(--sage-text) 35%, var(--border));
+}
+
+.screen .dupCandidateBtn[data-origin="nuevo"] {
+  border-color: color-mix(in oklab, var(--primary) 35%, var(--border));
+}
+
+.dupCandidateBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dupOriginBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.dupOriginBadge[data-origin="existente"] {
+  background: var(--sage-bg);
+  color: var(--sage-text);
+}
+
+.dupOriginBadge[data-origin="nuevo"] {
+  background: var(--secondary);
+  color: var(--primary);
+}
+
+.dupTipoBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.dupTipoBadge[data-tipo="invitado"] {
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.dupTipoBadge[data-tipo="proveedor"] {
+  background: var(--blue-bg);
+  color: var(--blue-text);
+}
+
+.dupCandidateName {
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+.dupCandidateMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.dupCandidateNote {
+  flex-basis: 100%;
+  color: var(--foreground);
+  opacity: 0.88;
+}
+
+.dupCheckinMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--sage-text);
+  font-weight: 650;
+}
+
+.dupCandidateFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.dupKeepCta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.dupKeepHint {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--teal-text);
+}
+
+@media (max-width: 359px) {
+  .screen .addMoreEventBtn {
+    padding: 6px 9px;
+    font-size: 12px;
+    gap: 4px;
+  }
 }
 
 .existingEmpty {
@@ -858,5 +1399,13 @@
   .spin,
   .doneMark {
     animation: none;
+  }
+  .stepDot,
+  .progressFill,
+  .guestCard,
+  .screen .tipoOption,
+  .screen .cardTipoBtn,
+  .screen .dupCandidateBtn {
+    transition: none;
   }
 }

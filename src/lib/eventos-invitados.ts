@@ -1,13 +1,19 @@
 import type { EventoInvitadoRow } from "@/types/database";
 
+export const TIPO_INVITADO_OPCIONES = ["Invitado", "Proveedor"] as const;
+export type TipoInvitado = (typeof TIPO_INVITADO_OPCIONES)[number];
+
 export type InvitadoEscaneado = {
   key: string;
   nombre_invitado: string;
   id_invitado: string | null;
   placa: string | null;
+  tipo: TipoInvitado;
+  nota: string | null;
   duda_nombre: boolean;
   duda_id: boolean;
   motivo_duda: string | null;
+  reemplazar_id?: string | null;
 };
 
 export type InvitadoEscaneadoBase = Omit<InvitadoEscaneado, "key">;
@@ -18,6 +24,8 @@ export type EventoResumen = {
   fecha_evento: string;
   total: number;
   asistieron: number;
+  invitadosTotal?: number;
+  proveedoresTotal?: number;
 };
 
 export const EVENTOS_SCAN_MAX_INVITADOS = 500;
@@ -25,10 +33,41 @@ export const EVENTO_NOMBRE_MAX = 160;
 export const INVITADO_NOMBRE_MAX = 200;
 export const INVITADO_ID_MAX = 80;
 export const INVITADO_PLACA_MAX = 32;
+export const INVITADO_NOTA_MAX = 500;
 export const INGRESO_POR_MAX = 100;
 
 export const INGRESO_POR_OPCIONES = ["Puesto 1", "Puesto 2"] as const;
 export type IngresoPorOpcion = (typeof INGRESO_POR_OPCIONES)[number];
+
+export function normalizarTipoInvitado(valor: unknown): TipoInvitado | null {
+  if (typeof valor !== "string") return null;
+  const limpio = valor
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  if (limpio === "invitado") return "Invitado";
+  if (limpio === "proveedor") return "Proveedor";
+  return null;
+}
+
+export function tipoInvitadoEfectivo(valor: unknown): TipoInvitado {
+  return normalizarTipoInvitado(valor) ?? "Invitado";
+}
+
+export function limpiarNotaInvitado(valor: unknown): string | null {
+  if (typeof valor !== "string") return null;
+  const limpio = valor
+    .replace(/\r\n?/g, "\n")
+    .replace(/[^\S\n]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, INVITADO_NOTA_MAX)
+    .trim();
+  return limpio.length > 0 ? limpio : null;
+}
 
 export function normalizarIngresoPor(valor: unknown): IngresoPorOpcion | null {
   if (typeof valor !== "string") return null;
@@ -123,7 +162,10 @@ export function normalizarBusquedaInvitado(texto: string): string {
 }
 
 export function coincideBusquedaInvitado(
-  invitado: Pick<EventoInvitadoRow, "nombre_invitado" | "id_invitado" | "placa">,
+  invitado: Pick<EventoInvitadoRow, "nombre_invitado" | "id_invitado" | "placa"> & {
+    tipo?: TipoInvitado | string | null;
+    nota?: string | null;
+  },
   consulta: string,
 ): boolean {
   const normalizada = normalizarBusquedaInvitado(consulta);
@@ -131,7 +173,13 @@ export function coincideBusquedaInvitado(
   const tokens = normalizada.split(" ").filter(Boolean);
   if (!tokens.length) return true;
   const base = normalizarBusquedaInvitado(
-    [invitado.nombre_invitado, invitado.id_invitado ?? "", invitado.placa ?? ""].join(" "),
+    [
+      invitado.nombre_invitado,
+      invitado.id_invitado ?? "",
+      invitado.placa ?? "",
+      invitado.tipo ?? "",
+      invitado.nota ?? "",
+    ].join(" "),
   );
   return tokens.every((token) => base.includes(token));
 }
@@ -195,7 +243,10 @@ export function unirPaginasInvitados<
   };
 }
 
-export function normalizarInvitadosEscaneados(raw: unknown): InvitadoEscaneadoBase[] {
+export function normalizarInvitadosEscaneados(
+  raw: unknown,
+  tipoPorDefecto: TipoInvitado = "Invitado",
+): InvitadoEscaneadoBase[] {
   const lista =
     raw && typeof raw === "object" && Array.isArray((raw as { invitados?: unknown }).invitados)
       ? (raw as { invitados: unknown[] }).invitados
@@ -209,6 +260,8 @@ export function normalizarInvitadosEscaneados(raw: unknown): InvitadoEscaneadoBa
       nombre_invitado?: unknown;
       id_invitado?: unknown;
       placa?: unknown;
+      tipo?: unknown;
+      nota?: unknown;
       duda_nombre?: unknown;
       duda_id?: unknown;
       motivo_duda?: unknown;
@@ -217,6 +270,8 @@ export function normalizarInvitadosEscaneados(raw: unknown): InvitadoEscaneadoBa
     if (!nombre) continue;
     const idInvitado = limpiarOpcional(record.id_invitado, INVITADO_ID_MAX);
     const placa = limpiarPlaca(record.placa);
+    const tipo = normalizarTipoInvitado(record.tipo) ?? tipoPorDefecto;
+    const nota = limpiarNotaInvitado(record.nota);
     const dudaNombre = record.duda_nombre === true;
     const dudaId = Boolean(idInvitado) && record.duda_id === true;
     const motivo = dudaNombre || dudaId ? limpiarOpcional(record.motivo_duda, 100) : null;
@@ -224,10 +279,232 @@ export function normalizarInvitadosEscaneados(raw: unknown): InvitadoEscaneadoBa
       nombre_invitado: nombre,
       id_invitado: idInvitado,
       placa,
+      tipo,
+      nota,
       duda_nombre: dudaNombre,
       duda_id: dudaId,
       motivo_duda: motivo,
     });
   }
   return salida;
+}
+
+export type MotivoDuplicado = "nombre" | "id" | "nombre_y_id";
+
+export type CandidatoDuplicado = {
+  uid: string;
+  origen: "nuevo" | "existente";
+  key?: string;
+  existingId?: string;
+  nombre_invitado: string;
+  id_invitado: string | null;
+  placa: string | null;
+  tipo: TipoInvitado;
+  nota: string | null;
+  yaIngreso?: boolean;
+  hora_ingreso?: string | null;
+  ingreso_por?: string | null;
+};
+
+export type GrupoDuplicado = {
+  id: string;
+  motivo: MotivoDuplicado;
+  tieneExistente: boolean;
+  candidatos: CandidatoDuplicado[];
+};
+
+export type InvitadoNuevoDuplicadoInput = Pick<
+  InvitadoEscaneado,
+  "key" | "nombre_invitado" | "id_invitado" | "placa"
+> & {
+  tipo?: TipoInvitado | null;
+  nota?: string | null;
+  reemplazar_id?: string | null;
+};
+
+function normalizarIdDuplicado(valor: string | null | undefined): string | null {
+  if (typeof valor !== "string") return null;
+  const alnum = valor
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\s.\-_/]+/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  return alnum.length >= 3 ? alnum : null;
+}
+
+export function detectarDuplicadosInvitados(
+  nuevos: readonly InvitadoNuevoDuplicadoInput[],
+  existentes: readonly EventoInvitadoRow[] = [],
+): GrupoDuplicado[] {
+  if (!nuevos.length) return [];
+
+  const replacedExistingIds = new Set<string>();
+  const existingIdSet = new Set<string>();
+  for (const row of existentes) {
+    existingIdSet.add(row.id);
+  }
+  for (const item of nuevos) {
+    const rid = typeof item.reemplazar_id === "string" ? item.reemplazar_id.trim() : "";
+    if (rid && existingIdSet.has(rid)) {
+      replacedExistingIds.add(rid);
+    }
+  }
+
+  type Nodo = {
+    candidato: CandidatoDuplicado;
+    normNombre: string;
+    normId: string | null;
+    reemplazarId: string | null;
+  };
+
+  const nodos: Nodo[] = [];
+
+  for (const row of existentes) {
+    if (replacedExistingIds.has(row.id)) continue;
+    nodos.push({
+      candidato: {
+        uid: `existente:${row.id}`,
+        origen: "existente",
+        existingId: row.id,
+        nombre_invitado: row.nombre_invitado,
+        id_invitado: row.id_invitado,
+        placa: row.placa,
+        tipo: tipoInvitadoEfectivo(row.tipo),
+        nota: row.nota ?? null,
+        yaIngreso: invitadoAsistio(row),
+        hora_ingreso: row.hora_ingreso,
+        ingreso_por: row.ingreso_por,
+      },
+      normNombre: normalizarBusquedaInvitado(row.nombre_invitado),
+      normId: normalizarIdDuplicado(row.id_invitado),
+      reemplazarId: null,
+    });
+  }
+
+  const startNuevos = nodos.length;
+  for (const item of nuevos) {
+    const nombreLimpio = limpiarTexto(item.nombre_invitado, INVITADO_NOMBRE_MAX);
+    const idLimpio = limpiarOpcional(item.id_invitado, INVITADO_ID_MAX);
+    const placaLimpia = limpiarPlaca(item.placa);
+    const rid = typeof item.reemplazar_id === "string" && item.reemplazar_id.trim()
+      ? item.reemplazar_id.trim()
+      : null;
+    nodos.push({
+      candidato: {
+        uid: `nuevo:${item.key}`,
+        origen: "nuevo",
+        key: item.key,
+        nombre_invitado: nombreLimpio,
+        id_invitado: idLimpio,
+        placa: placaLimpia,
+        tipo: tipoInvitadoEfectivo(item.tipo),
+        nota: limpiarNotaInvitado(item.nota),
+      },
+      normNombre: normalizarBusquedaInvitado(nombreLimpio),
+      normId: normalizarIdDuplicado(idLimpio),
+      reemplazarId: rid,
+    });
+  }
+
+  const total = nodos.length;
+  const parent = Array.from({ length: total }, (_, idx) => idx);
+  const find = (x: number): number => {
+    let cur = x;
+    while (parent[cur] !== cur) {
+      parent[cur] = parent[parent[cur]];
+      cur = parent[cur];
+    }
+    return cur;
+  };
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  const nameMatches = new Set<number>();
+  const idMatches = new Set<number>();
+
+  const porNombre = new Map<string, number[]>();
+  const porId = new Map<string, number[]>();
+  const porReemplazo = new Map<string, number[]>();
+
+  for (let i = 0; i < total; i += 1) {
+    const nodo = nodos[i];
+    if (nodo.normNombre) {
+      const bucket = porNombre.get(nodo.normNombre);
+      if (bucket) bucket.push(i);
+      else porNombre.set(nodo.normNombre, [i]);
+    }
+    if (nodo.normId) {
+      const bucket = porId.get(nodo.normId);
+      if (bucket) bucket.push(i);
+      else porId.set(nodo.normId, [i]);
+    }
+    if (nodo.reemplazarId) {
+      const bucket = porReemplazo.get(nodo.reemplazarId);
+      if (bucket) bucket.push(i);
+      else porReemplazo.set(nodo.reemplazarId, [i]);
+    }
+  }
+
+  // Only connect collisions involving at least one `nuevo` node
+  const conectarBucket = (indices: number[], marca: Set<number> | null) => {
+    if (indices.length < 2) return;
+    const firstNuevo = indices.find((idx) => idx >= startNuevos);
+    if (firstNuevo === undefined) return;
+    for (const idx of indices) {
+      if (idx !== firstNuevo) {
+        union(firstNuevo, idx);
+      }
+      if (marca) marca.add(idx);
+    }
+  };
+
+  for (const indices of porNombre.values()) {
+    conectarBucket(indices, nameMatches);
+  }
+  for (const indices of porId.values()) {
+    conectarBucket(indices, idMatches);
+  }
+  for (const indices of porReemplazo.values()) {
+    conectarBucket(indices, null);
+  }
+
+  const componentes = new Map<number, number[]>();
+  for (let i = 0; i < total; i += 1) {
+    const root = find(i);
+    const list = componentes.get(root);
+    if (list) list.push(i);
+    else componentes.set(root, [i]);
+  }
+
+  const grupos: GrupoDuplicado[] = [];
+  for (const indices of componentes.values()) {
+    if (indices.length < 2) continue;
+    const tieneNuevo = indices.some((idx) => idx >= startNuevos);
+    if (!tieneNuevo) continue;
+
+    // Preserve deterministic order: existentes first (in original order), then nuevos (in original order)
+    indices.sort((a, b) => a - b);
+
+    const hasName = indices.some((idx) => nameMatches.has(idx));
+    const hasId = indices.some((idx) => idMatches.has(idx));
+    const motivo: MotivoDuplicado =
+      hasName && hasId ? "nombre_y_id" : hasId ? "id" : "nombre";
+
+    const candidatos = indices.map((idx) => nodos[idx].candidato);
+    const tieneExistente = candidatos.some((c) => c.origen === "existente");
+    const id = `dup:${candidatos.map((c) => c.uid).sort().join("|")}`;
+
+    grupos.push({
+      id,
+      motivo,
+      tieneExistente,
+      candidatos,
+    });
+  }
+
+  return grupos;
 }

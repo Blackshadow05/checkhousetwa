@@ -1,6 +1,7 @@
 import {
   formatoHoraIngreso,
   invitadoAsistio,
+  tipoInvitadoEfectivo,
 } from "@/lib/eventos-invitados";
 import type { EventoInvitadoRow } from "@/types/database";
 
@@ -9,11 +10,13 @@ export type AlcanceExportacion = "todos" | "ingresaron" | "pendientes";
 export const COLUMNAS_EXPORTACION_EVENTO = [
   "#",
   "Nombre",
+  "Tipo",
   "Cédula",
   "Placa",
   "Fecha ingreso",
   "Hora ingreso",
   "Ingresó por",
+  "Nota",
 ] as const;
 
 const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
@@ -47,11 +50,13 @@ export function construirFilasExportacion(
   return invitados.map((invitado, index) => [
     String(index + 1),
     invitado.nombre_invitado,
+    tipoInvitadoEfectivo(invitado.tipo),
     invitado.id_invitado ?? "",
     invitado.placa ?? "",
     invitado.fecha_ingreso ?? "",
     formatoHoraIngreso(invitado.hora_ingreso),
     invitado.ingreso_por ?? "",
+    invitado.nota ?? "",
   ]);
 }
 

@@ -347,15 +347,36 @@
   color: var(--card);
 }
 
-/* Non-sticky Accessible Segmented Control (44px) */
+/* Non-sticky Accessible Filters (Status + Tipo, 44px touch targets) */
+.searchScopeHint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 4px 2px 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-size: 0.75rem;
+  font-weight: 550;
+  line-height: 1.25;
+}
+
+.filtersWrap {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  margin-bottom: 10px;
+}
+
 .segmented {
   position: relative;
   isolation: isolate;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 2px;
-  margin-top: 6px;
-  margin-bottom: 10px;
   padding: 3px;
   border-radius: 13px;
   background: var(--muted);
@@ -423,6 +444,58 @@
   opacity: 0.76;
 }
 
+.tipoFilterRow {
+  display: grid;
+  grid-template-columns: minmax(0, 0.78fr) minmax(0, 1fr) minmax(0, 1.22fr);
+  gap: 6px;
+}
+
+.tipoFilterBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.tipoFilterBtn:active {
+  transform: none;
+}
+
+.tipoFilterBtn[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--secondary);
+  color: var(--primary);
+  font-weight: 650;
+}
+
+.tipoFilterBtn[data-tipo="Proveedor"][aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--blue-text) 55%, var(--border));
+  background: var(--blue-bg);
+  color: var(--blue-text);
+}
+
+.tipoFilterCount {
+  font-size: 0.6875rem;
+  opacity: 0.78;
+}
+
 @media (max-width: 359px) {
   .segmentBtn {
     font-size: 0.75rem;
@@ -432,6 +505,16 @@
 
   .segmentCount {
     font-size: 0.6875rem;
+  }
+
+  .tipoFilterBtn {
+    font-size: 0.6875rem;
+    gap: 3px;
+    padding: 0 4px;
+  }
+
+  .tipoFilterCount {
+    font-size: 0.625rem;
   }
 }
 
@@ -487,7 +570,7 @@
 
 .guestMain {
   display: grid;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
   min-height: 60px;
   padding: 9px 6px 9px 16px;
@@ -506,16 +589,63 @@
   background: color-mix(in srgb, var(--foreground) 7%, transparent);
 }
 
+.guestTitleBlock {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
 .guestName {
   font-size: 1rem;
   font-weight: 620;
-  line-height: 1.3;
+  line-height: 1.28;
   color: var(--foreground);
   overflow-wrap: anywhere;
 }
 
 .guestRow[data-checked="true"] .guestName {
   opacity: 0.78;
+}
+
+.guestTipo {
+  font-size: 0.65625rem;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
+  color: var(--muted-foreground);
+}
+
+.guestTipo[data-tipo="Proveedor"] {
+  color: var(--blue-text);
+}
+
+.guestRow[data-checked="true"] .guestTipo {
+  opacity: 0.85;
+}
+
+.guestNote {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 1px;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--muted-foreground);
+}
+
+.guestNote > svg {
+  margin-top: 2px;
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.guestNote > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .guestMeta {
@@ -823,6 +953,83 @@
   letter-spacing: 0.04em;
   font-family: var(--font-geist-mono), monospace;
   font-weight: 600;
+}
+
+.tipoGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tipoChoice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 13px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    color 150ms ease,
+    transform 120ms ease;
+}
+
+.tipoChoice:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.tipoChoice[data-selected="true"] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.tipoChoice:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.noteInput {
+  width: 100%;
+  min-width: 0;
+  min-height: 76px;
+  padding: 10px 13px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1.4;
+  resize: vertical;
+  outline: none;
+}
+
+.noteInput:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 30%, transparent);
+}
+
+.noteInput::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+
+.charCount {
+  justify-self: end;
+  font-size: 0.6875rem;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
 }
 
 .primaryBtn {
@@ -1267,6 +1474,180 @@
   line-height: 1.5;
 }
 
+/* Walk-in Duplicate Warning & Choice Cards */
+.dupBanner {
+  display: grid;
+  gap: 6px;
+  padding: 13px 14px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--amber-text) 28%, transparent);
+  background: var(--amber-bg);
+  color: var(--amber-text);
+}
+
+.dupBannerHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9375rem;
+  line-height: 1.3;
+}
+
+.dupReasonChip {
+  justify-self: start;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--amber-text) 14%, transparent);
+  color: var(--amber-text);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.dupBannerCopy {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.dupChoices {
+  display: grid;
+  gap: 10px;
+}
+
+.dupCard {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 13px 14px;
+  border: 1.5px solid var(--border);
+  border-radius: 16px;
+  background: var(--background);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    transform 120ms ease;
+}
+
+.dupCard:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.dupCard:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.dupCard[data-origin="nuevo"] {
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
+}
+
+.dupCardBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dupOriginBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+.dupOriginBadge[data-new="true"] {
+  background: color-mix(in srgb, var(--primary) 16%, var(--card));
+  color: var(--primary);
+}
+
+.dupStatusBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.dupStatusBadge[data-checked="true"] {
+  background: var(--sage-bg);
+  color: var(--sage-text);
+}
+
+.dupCardNameBlock {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.dupCardName {
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+.dupCardMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.dupCardNote {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.dupCardNote > svg {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.dupCardAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  margin-top: 2px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.dupCardAction[data-primary="true"] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
 /* Floating Bottom Toast (above bottom nav + safe-area) */
 .toast {
   position: fixed;
@@ -1382,6 +1763,9 @@
   .progressBar::-webkit-progress-value,
   .segmentIndicator,
   .segmentBtn,
+  .tipoFilterBtn,
+  .tipoChoice,
+  .dupCard,
   .guestRow,
   .guestMain,
   .checkToggle,

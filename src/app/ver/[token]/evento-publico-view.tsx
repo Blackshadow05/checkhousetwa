@@ -14,12 +14,14 @@ import {
 } from "lucide-react";
 import type { InvitadoPublico, VistaEventoPublico } from "@/lib/eventos-enlaces";
 import {
+  coincideBusquedaInvitado,
   fechaIngresoActualCR,
   formatoHoraIngreso,
   horaIngresoActualCR,
   invitadoAsistio,
-  normalizarBusquedaInvitado,
   ordenarInvitados,
+  tipoInvitadoEfectivo,
+  type TipoInvitado,
 } from "@/lib/eventos-invitados";
 import { fechaTexto } from "@/lib/fechas";
 import { preserveKeyboardFocus } from "@/lib/keyboard-focus";
@@ -32,6 +34,7 @@ const RELATIVE_TICK_MS = 15_000;
 const RECENT_THRESHOLD_MS = 45_000;
 
 type FiltroEstado = "todos" | "pendientes" | "ingresaron";
+type FiltroTipo = "todos" | TipoInvitado;
 
 type ApiVerResponse = {
   nombre_evento: string;
@@ -46,14 +49,16 @@ function coincideBusquedaPublica(
   invitado: InvitadoPublico,
   consulta: string,
 ): boolean {
-  const normalizada = normalizarBusquedaInvitado(consulta);
-  if (!normalizada) return true;
-  const tokens = normalizada.split(" ").filter(Boolean);
-  if (!tokens.length) return true;
-  const base = normalizarBusquedaInvitado(
-    [invitado.nombre_invitado, invitado.placa ?? ""].join(" "),
+  return coincideBusquedaInvitado(
+    {
+      nombre_invitado: invitado.nombre_invitado,
+      id_invitado: null,
+      placa: invitado.placa,
+      tipo: tipoInvitadoEfectivo(invitado.tipo),
+      nota: invitado.nota ?? null,
+    },
+    consulta,
   );
-  return tokens.every((token) => base.includes(token));
 }
 
 function maxUpdatedAtDeLista(
@@ -85,6 +90,8 @@ function invitadoPublicoIgual(a: InvitadoPublico, b: InvitadoPublico): boolean {
     a.updated_at === b.updated_at &&
     a.nombre_invitado === b.nombre_invitado &&
     a.placa === b.placa &&
+    tipoInvitadoEfectivo(a.tipo) === tipoInvitadoEfectivo(b.tipo) &&
+    (a.nota ?? null) === (b.nota ?? null) &&
     a.hora_ingreso === b.hora_ingreso &&
     a.fecha_ingreso === b.fecha_ingreso &&
     a.ingreso_por === b.ingreso_por
@@ -180,6 +187,7 @@ export function EventoPublicoView({
   );
   const [busqueda, setBusqueda] = useState("");
   const [filtro, setFiltro] = useState<FiltroEstado>("todos");
+  const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>("todos");
   const [revocado, setRevocado] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [syncError, setSyncError] = useState(false);
@@ -375,10 +383,33 @@ export function EventoPublicoView({
     () => invitados.filter((item) => invitadoAsistio(item)).length,
     [invitados],
   );
-  const pendientesCount = totalInvitados - asistieronCount;
   const progreso = totalInvitados
     ? Math.round((asistieronCount / totalInvitados) * 100)
     : 0;
+
+  const { invitadosTipoCount, proveedoresTipoCount } = useMemo(() => {
+    let inv = 0;
+    let prov = 0;
+    for (const item of invitados) {
+      if (tipoInvitadoEfectivo(item.tipo) === "Proveedor") prov += 1;
+      else inv += 1;
+    }
+    return { invitadosTipoCount: inv, proveedoresTipoCount: prov };
+  }, [invitados]);
+
+  const listaPorTipo = useMemo(() => {
+    if (filtroTipo === "todos") return invitados;
+    return invitados.filter(
+      (item) => tipoInvitadoEfectivo(item.tipo) === filtroTipo,
+    );
+  }, [invitados, filtroTipo]);
+
+  const totalPorTipo = listaPorTipo.length;
+  const asistieronPorTipo = useMemo(
+    () => listaPorTipo.filter((item) => invitadoAsistio(item)).length,
+    [listaPorTipo],
+  );
+  const pendientesPorTipo = totalPorTipo - asistieronPorTipo;
 
   const busquedaLimpia = busqueda.trim();
   const hayBusqueda = busquedaLimpia.length > 0;
@@ -403,7 +434,7 @@ export function EventoPublicoView({
         };
       }
 
-      const filtrados = invitados.filter((item) => {
+      const filtrados = listaPorTipo.filter((item) => {
         if (filtro === "pendientes") return !invitadoAsistio(item);
         if (filtro === "ingresaron") return invitadoAsistio(item);
         return true;
@@ -413,7 +444,7 @@ export function EventoPublicoView({
         listaIngresaronBusqueda: [] as InvitadoPublico[],
         filtradosTotal: filtrados.length,
       };
-    }, [invitados, filtro, hayBusqueda, busquedaLimpia]);
+    }, [invitados, listaPorTipo, filtro, hayBusqueda, busquedaLimpia]);
 
   if (revocado) {
     return <EnlaceNoDisponible />;
@@ -436,6 +467,7 @@ export function EventoPublicoView({
   const renderGuestRow = (invitado: InvitadoPublico) => {
     const asistio = invitadoAsistio(invitado);
     const horaLabel = formatoHoraIngreso(invitado.hora_ingreso);
+    const tipo = tipoInvitadoEfectivo(invitado.tipo);
 
     return (
       <li
@@ -444,11 +476,22 @@ export function EventoPublicoView({
         data-checked={asistio ? "true" : undefined}
       >
         <div className={styles.guestInfo}>
-          <span className={styles.guestName}>{invitado.nombre_invitado}</span>
+          <div className={styles.guestNameBlock}>
+            <span className={styles.guestName}>{invitado.nombre_invitado}</span>
+            <span
+              className={styles.guestTipo}
+              data-tipo={tipo === "Proveedor" ? "proveedor" : "invitado"}
+            >
+              {tipo}
+            </span>
+          </div>
           {invitado.placa && (
             <div className={styles.guestPlateRow}>
               <span className={styles.plateChip}>{invitado.placa}</span>
             </div>
+          )}
+          {invitado.nota && (
+            <p className={styles.guestNote}>{invitado.nota}</p>
           )}
         </div>
 
@@ -569,8 +612,8 @@ export function EventoPublicoView({
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}
-                placeholder="Buscar nombre o placa"
-                aria-label="Buscar invitado por nombre o placa"
+                placeholder="Buscar nombre, placa, tipo o nota"
+                aria-label="Buscar invitado o proveedor por nombre, placa, tipo o nota"
                 value={busqueda}
                 onChange={(event) => setBusqueda(event.target.value)}
                 onKeyDown={(event) => {
@@ -596,41 +639,84 @@ export function EventoPublicoView({
             </div>
           </div>
 
+          {hayBusqueda && filtroTipo !== "todos" && (
+            <p className={styles.searchScopeHint} role="status">
+              Buscando en invitados y proveedores
+            </p>
+          )}
+
           {!hayBusqueda && (
-            <div
-              className={styles.segmented}
-              role="group"
-              aria-label="Filtrar invitados"
-              data-active-index={activeSegmentIndex}
-            >
-              <span className={styles.segmentIndicator} aria-hidden />
-              <button
-                type="button"
-                className={styles.segmentBtn}
-                aria-pressed={filtro === "todos"}
-                onClick={() => setFiltro("todos")}
+            <div className={styles.filtersStack}>
+              <div
+                className={styles.tipoFilterRow}
+                role="group"
+                aria-label="Filtrar por tipo"
               >
-                <span>Todos</span>
-                <span className={styles.segmentCount}>{totalInvitados}</span>
-              </button>
-              <button
-                type="button"
-                className={styles.segmentBtn}
-                aria-pressed={filtro === "pendientes"}
-                onClick={() => setFiltro("pendientes")}
+                <button
+                  type="button"
+                  className={styles.tipoFilterBtn}
+                  aria-pressed={filtroTipo === "todos"}
+                  onClick={() => setFiltroTipo("todos")}
+                >
+                  <span>Todos</span>
+                  <span className={styles.tipoFilterCount}>{totalInvitados}</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.tipoFilterBtn}
+                  aria-pressed={filtroTipo === "Invitado"}
+                  onClick={() => setFiltroTipo("Invitado")}
+                >
+                  <span>Invitados</span>
+                  <span className={styles.tipoFilterCount}>{invitadosTipoCount}</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.tipoFilterBtn}
+                  data-tipo="Proveedor"
+                  aria-pressed={filtroTipo === "Proveedor"}
+                  onClick={() => setFiltroTipo("Proveedor")}
+                >
+                  <span>Proveedores</span>
+                  <span className={styles.tipoFilterCount}>{proveedoresTipoCount}</span>
+                </button>
+              </div>
+
+              <div
+                className={styles.segmented}
+                role="group"
+                aria-label="Filtrar por asistencia"
+                data-active-index={activeSegmentIndex}
               >
-                <span>Pendientes</span>
-                <span className={styles.segmentCount}>{pendientesCount}</span>
-              </button>
-              <button
-                type="button"
-                className={styles.segmentBtn}
-                aria-pressed={filtro === "ingresaron"}
-                onClick={() => setFiltro("ingresaron")}
-              >
-                <span>Ingresaron</span>
-                <span className={styles.segmentCount}>{asistieronCount}</span>
-              </button>
+                <span className={styles.segmentIndicator} aria-hidden />
+                <button
+                  type="button"
+                  className={styles.segmentBtn}
+                  aria-pressed={filtro === "todos"}
+                  onClick={() => setFiltro("todos")}
+                >
+                  <span>Todos</span>
+                  <span className={styles.segmentCount}>{totalPorTipo}</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.segmentBtn}
+                  aria-pressed={filtro === "pendientes"}
+                  onClick={() => setFiltro("pendientes")}
+                >
+                  <span>Pendientes</span>
+                  <span className={styles.segmentCount}>{pendientesPorTipo}</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.segmentBtn}
+                  aria-pressed={filtro === "ingresaron"}
+                  onClick={() => setFiltro("ingresaron")}
+                >
+                  <span>Ingresaron</span>
+                  <span className={styles.segmentCount}>{asistieronPorTipo}</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -653,16 +739,24 @@ export function EventoPublicoView({
               <h2>
                 {hayBusqueda
                   ? "Sin coincidencias"
-                  : filtro === "pendientes"
-                    ? "Todos los invitados ingresaron"
-                    : "Aún no hay ingresos"}
+                  : totalPorTipo === 0
+                    ? filtroTipo === "Proveedor"
+                      ? "Sin proveedores registrados"
+                      : "Sin invitados registrados"
+                    : filtro === "pendientes"
+                      ? "Todos ingresaron"
+                      : "Aún no hay ingresos"}
               </h2>
               <p>
                 {hayBusqueda
                   ? `No encontramos «${busquedaLimpia}» en la lista de este evento.`
-                  : filtro === "pendientes"
-                    ? "Ya se registró el ingreso de toda la lista."
-                    : "Los ingresos registrados en los puestos aparecerán aquí en vivo."}
+                  : totalPorTipo === 0
+                    ? filtroTipo === "Proveedor"
+                      ? "Aún no hay proveedores en este evento."
+                      : "Aún no hay invitados en este evento."
+                    : filtro === "pendientes"
+                      ? "Ya se registró el ingreso de toda esta lista."
+                      : "Los ingresos registrados en los puestos aparecerán aquí en vivo."}
               </p>
               <div className={styles.emptyActions}>
                 {hayBusqueda ? (
@@ -680,7 +774,10 @@ export function EventoPublicoView({
                   <button
                     type="button"
                     className={styles.secondaryBtn}
-                    onClick={() => setFiltro("todos")}
+                    onClick={() => {
+                      setFiltro("todos");
+                      setFiltroTipo("todos");
+                    }}
                   >
                     Ver todos ({totalInvitados})
                   </button>

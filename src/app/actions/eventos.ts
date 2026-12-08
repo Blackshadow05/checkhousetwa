@@ -12,6 +12,7 @@ import {
   getInvitadosPorEventoDesde,
   insertarInvitadoIndividual,
   insertarInvitadosEvento,
+  reemplazarInvitadoEnEvento,
 } from "@/lib/db/eventos-invitados";
 import {
   EVENTO_NOMBRE_MAX,
@@ -21,12 +22,15 @@ import {
   horaIngresoActualCR,
   INVITADO_ID_MAX,
   INVITADO_NOMBRE_MAX,
+  limpiarNotaInvitado,
   limpiarOpcional,
   limpiarPlaca,
   limpiarTexto,
   normalizarHoraIngreso,
   normalizarIngresoPor,
+  normalizarTipoInvitado,
   type EventoResumen,
+  type TipoInvitado,
 } from "@/lib/eventos-invitados";
 import type { EventoInvitadoInsert, EventoInvitadoRow } from "@/types/database";
 
@@ -121,7 +125,7 @@ export async function guardarInvitadosEvento(input: {
   nombre_evento: unknown;
   fecha_evento: unknown;
   invitados: unknown;
-}): Promise<{ guardados: number; error: null } | { error: string }> {
+}): Promise<{ guardados: number; actualizados: number; error: null } | { error: string }> {
   try {
     const session = await createPrivateSession();
     if (!session) return { error: "Inicia sesión para guardar el evento." };
@@ -130,31 +134,108 @@ export async function guardarInvitadosEvento(input: {
     if (!fechaEventoValida(input.fecha_evento)) {
       return { error: "Elige una fecha válida para el evento." };
     }
+    const fechaEvento = input.fecha_evento;
     const lista = Array.isArray(input.invitados) ? input.invitados : [];
     const filas: EventoInvitadoInsert[] = [];
+    const reemplazos: Array<{
+      id: string;
+      cambios: {
+        nombre_invitado: string;
+        id_invitado: string | null;
+        placa: string | null;
+        tipo: TipoInvitado;
+        nota: string | null;
+      };
+      fallbackInsert: EventoInvitadoInsert;
+    }> = [];
+    const seenReplaceIds = new Set<string>();
+
     for (const item of lista) {
-      if (filas.length >= EVENTOS_SCAN_MAX_INVITADOS) break;
+      if (filas.length + reemplazos.length >= EVENTOS_SCAN_MAX_INVITADOS) break;
       if (!item || typeof item !== "object") continue;
       const record = item as {
         nombre_invitado?: unknown;
         id_invitado?: unknown;
         placa?: unknown;
+        tipo?: unknown;
+        nota?: unknown;
+        reemplazar_id?: unknown;
       };
       const nombreInvitado = limpiarTexto(record.nombre_invitado, INVITADO_NOMBRE_MAX);
       if (!nombreInvitado) continue;
-      filas.push({
+
+      const tipoRaw = typeof record.tipo === "string" ? record.tipo.trim() : record.tipo;
+      let tipo: TipoInvitado = "Invitado";
+      if (tipoRaw !== undefined && tipoRaw !== null && tipoRaw !== "") {
+        const normalizado = normalizarTipoInvitado(tipoRaw);
+        if (!normalizado) {
+          return { error: "Selecciona un tipo válido: Invitado o Proveedor." };
+        }
+        tipo = normalizado;
+      }
+
+      const idInvitado = limpiarOpcional(record.id_invitado, INVITADO_ID_MAX);
+      const placa = limpiarPlaca(record.placa);
+      const nota = limpiarNotaInvitado(record.nota);
+      const filaInsert: EventoInvitadoInsert = {
         nombre_invitado: nombreInvitado,
-        id_invitado: limpiarOpcional(record.id_invitado, INVITADO_ID_MAX),
-        placa: limpiarPlaca(record.placa),
+        id_invitado: idInvitado,
+        placa,
+        tipo,
+        nota,
         nombre_evento: nombreEvento,
-        fecha_evento: input.fecha_evento,
-      });
+        fecha_evento: fechaEvento,
+      };
+
+      const reemplazarId =
+        typeof record.reemplazar_id === "string" ? record.reemplazar_id.trim() : "";
+      if (reemplazarId && UUID_REGEX.test(reemplazarId) && !seenReplaceIds.has(reemplazarId)) {
+        seenReplaceIds.add(reemplazarId);
+        reemplazos.push({
+          id: reemplazarId,
+          cambios: {
+            nombre_invitado: nombreInvitado,
+            id_invitado: idInvitado,
+            placa,
+            tipo,
+            nota,
+          },
+          fallbackInsert: filaInsert,
+        });
+      } else {
+        filas.push(filaInsert);
+      }
     }
-    if (!filas.length) {
+
+    if (!filas.length && !reemplazos.length) {
       return { error: "Agrega al menos un invitado con nombre antes de subir." };
     }
+
+    let actualizados = 0;
+    for (let i = 0; i < reemplazos.length; i += 5) {
+      const lote = reemplazos.slice(i, i + 5);
+      const resultados = await Promise.all(
+        lote.map((r) =>
+          reemplazarInvitadoEnEvento(
+            session.client,
+            r.id,
+            nombreEvento,
+            fechaEvento,
+            r.cambios,
+          ),
+        ),
+      );
+      for (let j = 0; j < lote.length; j += 1) {
+        if (resultados[j]) {
+          actualizados += 1;
+        } else {
+          filas.push(lote[j].fallbackInsert);
+        }
+      }
+    }
+
     const guardados = await insertarInvitadosEvento(session.client, filas);
-    return { guardados, error: null };
+    return { guardados, actualizados, error: null };
   } catch {
     return { error: "No se pudo subir la lista de invitados. Inténtalo de nuevo." };
   }
@@ -225,6 +306,8 @@ export async function editarInvitadoEvento(input: {
   nombre_invitado?: unknown;
   id_invitado?: unknown;
   placa?: unknown;
+  tipo?: unknown;
+  nota?: unknown;
   ingreso_por?: unknown;
   hora_ingreso?: unknown;
   marcar_ingreso?: unknown;
@@ -241,6 +324,8 @@ export async function editarInvitadoEvento(input: {
       nombre_invitado?: string;
       id_invitado?: string | null;
       placa?: string | null;
+      tipo?: TipoInvitado;
+      nota?: string | null;
       fecha_ingreso?: string | null;
       hora_ingreso?: string | null;
       ingreso_por?: string | null;
@@ -256,6 +341,16 @@ export async function editarInvitadoEvento(input: {
     }
     if (input.placa !== undefined) {
       cambios.placa = limpiarPlaca(input.placa);
+    }
+    if (input.tipo !== undefined) {
+      const tipo = normalizarTipoInvitado(input.tipo);
+      if (!tipo) {
+        return { error: "Selecciona un tipo válido: Invitado o Proveedor." };
+      }
+      cambios.tipo = tipo;
+    }
+    if (input.nota !== undefined) {
+      cambios.nota = limpiarNotaInvitado(input.nota);
     }
     const marcarIngreso = input.marcar_ingreso === true;
     if (marcarIngreso) {
@@ -313,6 +408,8 @@ export async function agregarInvitadoAlEvento(input: {
   nombre_invitado: unknown;
   id_invitado?: unknown;
   placa?: unknown;
+  tipo?: unknown;
+  nota?: unknown;
   marcar_ingreso?: unknown;
   ingreso_por?: unknown;
 }): Promise<{ invitado: EventoInvitadoRow; error: null } | { error: string }> {
@@ -327,6 +424,15 @@ export async function agregarInvitadoAlEvento(input: {
     if (!nombreInvitado) {
       return { error: "Escribe el nombre completo del invitado." };
     }
+    const tipoRaw = typeof input.tipo === "string" ? input.tipo.trim() : input.tipo;
+    let tipo: TipoInvitado = "Invitado";
+    if (tipoRaw !== undefined && tipoRaw !== null && tipoRaw !== "") {
+      const normalizado = normalizarTipoInvitado(tipoRaw);
+      if (!normalizado) {
+        return { error: "Selecciona un tipo válido: Invitado o Proveedor." };
+      }
+      tipo = normalizado;
+    }
     const marcar = input.marcar_ingreso === true;
     const ingresoPor = normalizarIngresoPor(input.ingreso_por);
     if (marcar && !ingresoPor) {
@@ -339,6 +445,8 @@ export async function agregarInvitadoAlEvento(input: {
       nombre_invitado: nombreInvitado,
       id_invitado: limpiarOpcional(input.id_invitado, INVITADO_ID_MAX),
       placa: limpiarPlaca(input.placa),
+      tipo,
+      nota: limpiarNotaInvitado(input.nota),
       fecha_ingreso: marcar ? fechaIngresoActualCR() : null,
       hora_ingreso: marcar ? horaIngresoActualCR() : null,
       ingreso_por: marcar ? ingresoPor : null,

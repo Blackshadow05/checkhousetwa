@@ -239,7 +239,7 @@ function buildWorksheetXml(invitados: readonly EventoInvitadoRow[]): string {
   const totalRows = rows.length + 1;
   const lastCol = columnLetter(headers.length - 1);
 
-  const minWidths = [6, 26, 15, 12, 15, 14, 14];
+  const minWidths = [6, 26, 13, 15, 12, 15, 14, 14, 24];
   const widths = headers.map((header, colIdx) => {
     let maxLen = Math.max(header.length, minWidths[colIdx] ?? 12);
     for (const row of rows) {
@@ -275,7 +275,7 @@ function buildWorksheetXml(invitados: readonly EventoInvitadoRow[]): string {
           if (colIdx === 0) {
             return `<c r="${ref}" t="n" s="${numStyle}"><v>${rowIdx + 1}</v></c>`;
           }
-          const safe = sanitizarCeldaHoja(rawValue);
+          const safe = sanitizarCeldaHoja(rawValue.replace(/\r?\n+/g, " "));
           if (!safe) {
             return `<c r="${ref}" s="${textStyle}"/>`;
           }

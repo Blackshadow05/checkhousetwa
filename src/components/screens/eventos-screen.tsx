@@ -21,6 +21,7 @@ import {
   Search,
   Share2,
   SlidersHorizontal,
+  StickyNote,
   TriangleAlert,
   UserPlus,
   WifiOff,
@@ -41,16 +42,24 @@ import { BottomSheet } from "@/components/ui/bottom-sheet";
 import {
   claveEvento,
   coincideBusquedaInvitado,
+  detectarDuplicadosInvitados,
   fechaIngresoActualCR,
   formatoHoraIngreso,
   horaIngresoActualCR,
   horaIngresoParaInput,
   INGRESO_POR_OPCIONES,
+  INVITADO_NOTA_MAX,
   invitadoAsistio,
+  limpiarNotaInvitado,
   normalizarIngresoPor,
   ordenarInvitados,
+  TIPO_INVITADO_OPCIONES,
+  tipoInvitadoEfectivo,
   type EventoResumen,
+  type GrupoDuplicado,
   type IngresoPorOpcion,
+  type MotivoDuplicado,
+  type TipoInvitado,
 } from "@/lib/eventos-invitados";
 import { fechaCorta, fechaTexto } from "@/lib/fechas";
 import { idbGet, idbPut, IDB_STORES } from "@/lib/idb/database";
@@ -75,6 +84,13 @@ type SavedConfig = {
 };
 
 type FiltroEstado = "todos" | "pendientes" | "ingresaron";
+type FiltroTipo = "todos" | TipoInvitado;
+
+type DuplicadoWalkInState = {
+  grupo: GrupoDuplicado;
+  marcarIngreso: boolean;
+  existentes: EventoInvitadoRow[];
+};
 
 type ToastState = {
   id: number;
@@ -175,12 +191,27 @@ function maxUpdatedAtDeFilas(
   return maxIso;
 }
 
+function normalizarFilaSnapshot(row: EventoInvitadoRow): EventoInvitadoRow {
+  const tipo = tipoInvitadoEfectivo(row.tipo);
+  const nota = typeof row.nota === "string" ? row.nota : null;
+  if (row.tipo === tipo && row.nota === nota) return row;
+  return { ...row, tipo, nota };
+}
+
+function textoMotivoDuplicado(motivo: MotivoDuplicado): string {
+  if (motivo === "nombre_y_id") return "Mismo nombre y cédula";
+  if (motivo === "id") return "Misma cédula";
+  return "Mismo nombre";
+}
+
 function invitadoIgual(a: EventoInvitadoRow, b: EventoInvitadoRow): boolean {
   return (
     a.updated_at === b.updated_at &&
     a.nombre_invitado === b.nombre_invitado &&
     a.id_invitado === b.id_invitado &&
     a.placa === b.placa &&
+    tipoInvitadoEfectivo(a.tipo) === tipoInvitadoEfectivo(b.tipo) &&
+    (a.nota ?? null) === (b.nota ?? null) &&
     a.hora_ingreso === b.hora_ingreso &&
     a.fecha_ingreso === b.fecha_ingreso &&
     a.ingreso_por === b.ingreso_por
@@ -347,6 +378,9 @@ function SelectorEventoForm({
                     </span>
                     <span className={styles.eventOptionMeta}>
                       {fechaTexto(ev.fecha_evento, hoyCR)} · {ev.asistieron}/{ev.total} ingresaron
+                      {typeof ev.proveedoresTotal === "number" && ev.proveedoresTotal > 0
+                        ? ` · ${ev.proveedoresTotal} ${ev.proveedoresTotal === 1 ? "prov." : "provs."}`
+                        : ""}
                     </span>
                   </span>
                   <span className={styles.optionCheck} aria-hidden>
@@ -429,6 +463,7 @@ export function EventosScreen({
   const [loadError, setLoadError] = useState("");
   const [busqueda, setBusqueda] = useState("");
   const [filtro, setFiltro] = useState<FiltroEstado>("todos");
+  const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>("todos");
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
   const [realtimeLive, setRealtimeLive] = useState(false);
 
@@ -450,6 +485,8 @@ export function EventosScreen({
   const [editNombre, setEditNombre] = useState("");
   const [editIdInvitado, setEditIdInvitado] = useState("");
   const [editPlaca, setEditPlaca] = useState("");
+  const [editTipo, setEditTipo] = useState<TipoInvitado>("Invitado");
+  const [editNota, setEditNota] = useState("");
   const [editIngresoPor, setEditIngresoPor] = useState<IngresoPorOpcion | "">("");
   const [editHora, setEditHora] = useState("");
   const [mostrarEditarIdentidad, setMostrarEditarIdentidad] = useState(false);
@@ -462,6 +499,13 @@ export function EventosScreen({
   const [nuevoNombre, setNuevoNombre] = useState("");
   const [nuevoId, setNuevoId] = useState("");
   const [nuevoPlaca, setNuevoPlaca] = useState("");
+  const [nuevoTipo, setNuevoTipo] = useState<TipoInvitado>("Invitado");
+  const [nuevoNota, setNuevoNota] = useState("");
+  const [duplicadoWalkIn, setDuplicadoWalkIn] =
+    useState<DuplicadoWalkInState | null>(null);
+  const [resolviendoDuplicadoId, setResolviendoDuplicadoId] = useState<
+    string | null
+  >(null);
   const [savingNuevoMode, setSavingNuevoMode] = useState<"ingresar" | "solo" | null>(
     null,
   );
@@ -871,7 +915,7 @@ export function EventosScreen({
         if (Array.isArray(snap?.invitados)) {
           invitadosClaveRef.current = clave;
           setInvitadosClave(clave);
-          setInvitados(snap.invitados);
+          setInvitados(snap.invitados.map(normalizarFilaSnapshot));
           setCached(true);
           if (typeof snap.updatedAt === "string") {
             setUltimaSyncIso((prev) => prev ?? snap.updatedAt ?? null);
@@ -965,6 +1009,7 @@ export function EventosScreen({
           setLoadError("");
           setBusqueda("");
           setFiltro("todos");
+          setFiltroTipo("todos");
           writeSavedConfig(userId, {
             ...current,
             nombreEvento: "",
@@ -995,6 +1040,7 @@ export function EventosScreen({
           setLoadError("");
           setBusqueda("");
           setFiltro("todos");
+          setFiltroTipo("todos");
           writeSavedConfig(userId, {
             ...current,
             nombreEvento: detail.nombre_evento,
@@ -1004,6 +1050,7 @@ export function EventosScreen({
         }
         setBusqueda("");
         setFiltro("todos");
+        setFiltroTipo("todos");
         if (navigator.onLine) {
           void cargarEventos();
           void cargarInvitados(detail.nombre_evento, detail.fecha_evento);
@@ -1193,11 +1240,26 @@ export function EventosScreen({
     if (online) void cargarEventos();
   };
 
+  const limpiarFormularioNuevo = () => {
+    setNuevoAbierto(false);
+    setNuevoNombre("");
+    setNuevoId("");
+    setNuevoPlaca("");
+    setNuevoNota("");
+    setDuplicadoWalkIn(null);
+    setResolviendoDuplicadoId(null);
+    setNuevoError("");
+  };
+
   const abrirNuevoInvitado = (consultaInicial = "") => {
     const prefill = clasificarBusquedaWalkIn(consultaInicial);
     setNuevoNombre(prefill.nombre);
     setNuevoId(prefill.id);
     setNuevoPlaca(prefill.placa);
+    setNuevoTipo(filtroTipo === "Proveedor" ? "Proveedor" : "Invitado");
+    setNuevoNota("");
+    setDuplicadoWalkIn(null);
+    setResolviendoDuplicadoId(null);
     setNuevoError("");
     setNuevoAbierto(true);
   };
@@ -1221,6 +1283,7 @@ export function EventosScreen({
       setInvitadosClave("");
       setBusqueda("");
       setFiltro("todos");
+      setFiltroTipo("todos");
       setInvitados([]);
       setCached(false);
       setUltimaSyncIso(null);
@@ -1345,6 +1408,8 @@ export function EventosScreen({
     setEditNombre(invitado.nombre_invitado);
     setEditIdInvitado(invitado.id_invitado ?? "");
     setEditPlaca(invitado.placa ?? "");
+    setEditTipo(tipoInvitadoEfectivo(invitado.tipo));
+    setEditNota(invitado.nota ?? "");
     setEditIngresoPor(
       normalizarIngresoPor(invitado.ingreso_por) ?? config.ingresoPor,
     );
@@ -1361,6 +1426,10 @@ export function EventosScreen({
     const placaIgual =
       editPlaca.trim().toUpperCase() ===
       (editando.placa ?? "").trim().toUpperCase();
+    const tipoIgual = editTipo === tipoInvitadoEfectivo(editando.tipo);
+    const notaIgual =
+      (limpiarNotaInvitado(editNota) ?? "") ===
+      (limpiarNotaInvitado(editando.nota) ?? "");
     const puestoOriginal =
       normalizarIngresoPor(editando.ingreso_por) ?? config.ingresoPor;
     const puestoIgual =
@@ -1368,12 +1437,22 @@ export function EventosScreen({
     const horaIgual =
       !invitadoAsistio(editando) ||
       editHora === horaIngresoParaInput(editando.hora_ingreso);
-    return !(nombreIgual && idIgual && placaIgual && puestoIgual && horaIgual);
+    return !(
+      nombreIgual &&
+      idIgual &&
+      placaIgual &&
+      tipoIgual &&
+      notaIgual &&
+      puestoIgual &&
+      horaIgual
+    );
   }, [
     editando,
     editNombre,
     editIdInvitado,
     editPlaca,
+    editTipo,
+    editNota,
     editIngresoPor,
     editHora,
     config.ingresoPor,
@@ -1402,6 +1481,8 @@ export function EventosScreen({
               nombre_invitado: editNombre,
               id_invitado: editIdInvitado,
               placa: editPlaca.trim().toUpperCase(),
+              tipo: editTipo,
+              nota: editNota,
               ...(marcarIngreso === true
                 ? { marcar_ingreso: true, ingreso_por: puestoActivo }
                 : invitadoAsistio(editando)
@@ -1472,18 +1553,65 @@ export function EventosScreen({
     }
   };
 
+  const invitadosActivos = useMemo(
+    () =>
+      eventoSeleccionadoClave && invitadosClave === eventoSeleccionadoClave
+        ? invitados
+        : [],
+    [eventoSeleccionadoClave, invitadosClave, invitados],
+  );
+
   const guardarNuevoInvitado = async (marcarIngreso: boolean) => {
-    if (savingNuevoMode !== null || !config.nombreEvento || !config.fechaEvento) {
+    if (
+      savingNuevoMode !== null ||
+      resolviendoDuplicadoId !== null ||
+      !config.nombreEvento ||
+      !config.fechaEvento
+    ) {
       return;
     }
     if (!nuevoNombre.trim()) {
-      setNuevoError("Escribe el nombre completo del invitado.");
+      setNuevoError("Escribe el nombre completo.");
       return;
     }
     if (!navigator.onLine) {
-      setNuevoError("Sin conexión. Conéctate para agregar el invitado.");
+      setNuevoError("Sin conexión. Conéctate para agregar este registro.");
       return;
     }
+
+    const gruposDuplicados = detectarDuplicadosInvitados(
+      [
+        {
+          key: "walkin-nuevo",
+          nombre_invitado: nuevoNombre.trim(),
+          id_invitado: nuevoId.trim() || null,
+          placa: nuevoPlaca.trim().toUpperCase() || null,
+          tipo: nuevoTipo,
+          nota: limpiarNotaInvitado(nuevoNota),
+        },
+      ],
+      invitadosActivos,
+    );
+
+    if (gruposDuplicados.length > 0) {
+      const grupo = gruposDuplicados[0];
+      const byId = new Map(invitadosActivos.map((row) => [row.id, row]));
+      const existentes = grupo.candidatos
+        .filter((cand) => cand.origen === "existente" && cand.existingId)
+        .map((cand) => byId.get(cand.existingId!))
+        .filter((row): row is EventoInvitadoRow => Boolean(row));
+
+      if (existentes.length > 0) {
+        setNuevoError("");
+        setDuplicadoWalkIn({
+          grupo,
+          marcarIngreso,
+          existentes,
+        });
+        return;
+      }
+    }
+
     setSavingNuevoMode(marcarIngreso ? "ingresar" : "solo");
     setNuevoError("");
     try {
@@ -1493,6 +1621,8 @@ export function EventosScreen({
         nombre_invitado: nuevoNombre,
         id_invitado: nuevoId,
         placa: nuevoPlaca.trim().toUpperCase(),
+        tipo: nuevoTipo,
+        nota: nuevoNota,
         marcar_ingreso: marcarIngreso,
         ingreso_por: config.ingresoPor,
       });
@@ -1516,10 +1646,7 @@ export function EventosScreen({
           : ordenarInvitados([...prev, nuevo]),
       );
       setBusqueda("");
-      setNuevoAbierto(false);
-      setNuevoNombre("");
-      setNuevoId("");
-      setNuevoPlaca("");
+      limpiarFormularioNuevo();
       if (marcarIngreso) {
         showToast({
           tone: "success",
@@ -1533,41 +1660,226 @@ export function EventosScreen({
         });
       }
     } catch {
-      setNuevoError("No se pudo agregar el invitado.");
+      setNuevoError("No se pudo agregar el registro.");
     } finally {
       setSavingNuevoMode(null);
     }
   };
 
-  const invitadosActivos = useMemo(
-    () =>
-      eventoSeleccionadoClave && invitadosClave === eventoSeleccionadoClave
-        ? invitados
-        : [],
-    [eventoSeleccionadoClave, invitadosClave, invitados],
-  );
+  const handleElegirExistenteDuplicado = async (existente: EventoInvitadoRow) => {
+    if (!duplicadoWalkIn || resolviendoDuplicadoId !== null) return;
+    const yaAsistio = invitadoAsistio(existente);
+    if (!duplicadoWalkIn.marcarIngreso || yaAsistio) {
+      if (duplicadoWalkIn.marcarIngreso) {
+        setBusqueda("");
+      }
+      limpiarFormularioNuevo();
+      if (duplicadoWalkIn.marcarIngreso && yaAsistio) {
+        const hora = formatoHoraIngreso(existente.hora_ingreso);
+        showToast({
+          tone: "success",
+          message: `Se mantuvo a ${existente.nombre_invitado} · ya ingresó${hora ? ` (${hora})` : ""}`,
+        });
+      } else {
+        showToast({
+          tone: "success",
+          message: `Se mantuvo el registro existente de ${existente.nombre_invitado}`,
+        });
+      }
+      return;
+    }
+
+    if (pendingIdsRef.current.has(existente.id) || !config.ingresoPor) return;
+    if (!navigator.onLine) {
+      setNuevoError("Sin conexión. Conéctate para registrar el ingreso.");
+      return;
+    }
+
+    setResolviendoDuplicadoId(existente.id);
+    setNuevoError("");
+    marcarPendiente(existente.id);
+    try {
+      const result = await toggleIngresoInvitado({
+        id: existente.id,
+        asistio: true,
+        ingreso_por: config.ingresoPor,
+      });
+      if (result.error !== null) {
+        setNuevoError(result.error);
+        return;
+      }
+      const actual = result.invitado;
+      const claveFila = claveEvento(actual.nombre_evento, actual.fecha_evento);
+      if (invitadosClaveRef.current === claveFila) {
+        setUltimaSyncIso(new Date().toISOString());
+      }
+      setInvitados((prev) =>
+        prev.map((row) => (row.id === actual.id ? actual : row)),
+      );
+      setBusqueda("");
+      limpiarFormularioNuevo();
+      if (result.yaRegistrado === true) {
+        showToast({
+          tone: "error",
+          message: mensajeYaRegistrado(actual),
+        });
+      } else {
+        showToast({
+          tone: "success",
+          message: `Ingresó ${actual.nombre_invitado}`,
+          undoInvitado: actual,
+        });
+      }
+    } catch {
+      setNuevoError("No se pudo registrar el ingreso. Revisa tu conexión.");
+    } finally {
+      liberarPendiente(existente.id);
+      setResolviendoDuplicadoId(null);
+    }
+  };
+
+  const handleElegirNuevoDuplicado = async (objetivo: EventoInvitadoRow) => {
+    if (
+      !duplicadoWalkIn ||
+      resolviendoDuplicadoId !== null ||
+      pendingIdsRef.current.has(objetivo.id)
+    ) {
+      return;
+    }
+    if (!navigator.onLine) {
+      setNuevoError("Sin conexión. Conéctate para actualizar el registro.");
+      return;
+    }
+
+    const yaAsistio = invitadoAsistio(objetivo);
+    const debeMarcarIngreso = duplicadoWalkIn.marcarIngreso && !yaAsistio;
+    if (debeMarcarIngreso && !config.ingresoPor) return;
+
+    setResolviendoDuplicadoId("nuevo");
+    setNuevoError("");
+    marcarPendiente(objetivo.id);
+    try {
+      const editResult = await editarInvitadoEvento({
+        id: objetivo.id,
+        nombre_invitado: nuevoNombre,
+        id_invitado: nuevoId,
+        placa: nuevoPlaca.trim().toUpperCase(),
+        tipo: nuevoTipo,
+        nota: nuevoNota,
+        ...(debeMarcarIngreso
+          ? { marcar_ingreso: true, ingreso_por: config.ingresoPor }
+          : {}),
+      });
+      if (editResult.error !== null) {
+        setNuevoError(editResult.error);
+        return;
+      }
+      const actualizado = editResult.invitado;
+      const claveFila = claveEvento(
+        actualizado.nombre_evento,
+        actualizado.fecha_evento,
+      );
+      if (invitadosClaveRef.current === claveFila) {
+        setUltimaSyncIso(new Date().toISOString());
+      }
+      setInvitados((prev) => {
+        let nombreCambio = false;
+        const next = prev.map((row) => {
+          if (row.id !== actualizado.id) return row;
+          if (row.nombre_invitado !== actualizado.nombre_invitado) {
+            nombreCambio = true;
+          }
+          return actualizado;
+        });
+        return nombreCambio ? ordenarInvitados(next) : next;
+      });
+      setBusqueda("");
+      limpiarFormularioNuevo();
+      if (editResult.yaRegistrado === true) {
+        showToast({
+          tone: "error",
+          message: mensajeYaRegistrado(actualizado),
+        });
+      } else if (debeMarcarIngreso) {
+        showToast({
+          tone: "success",
+          message: `Se actualizó y dio ingreso a ${actualizado.nombre_invitado}`,
+          undoInvitado: actualizado,
+        });
+      } else {
+        showToast({
+          tone: "success",
+          message: `Se actualizó a ${actualizado.nombre_invitado}`,
+        });
+      }
+    } catch {
+      setNuevoError("No se pudo actualizar el registro existente.");
+    } finally {
+      liberarPendiente(objetivo.id);
+      setResolviendoDuplicadoId(null);
+    }
+  };
 
   const totalInvitados = invitadosActivos.length;
-  const asistieronCount = useMemo(
-    () => invitadosActivos.filter((item) => invitadoAsistio(item)).length,
-    [invitadosActivos],
-  );
-  const pendientesCount = totalInvitados - asistieronCount;
+  const { asistieronCount, soloInvitadosCount, soloProveedoresCount } = useMemo(() => {
+    let asistieron = 0;
+    let inv = 0;
+    let prov = 0;
+    for (const item of invitadosActivos) {
+      if (invitadoAsistio(item)) asistieron += 1;
+      if (tipoInvitadoEfectivo(item.tipo) === "Proveedor") prov += 1;
+      else inv += 1;
+    }
+    return {
+      asistieronCount: asistieron,
+      soloInvitadosCount: inv,
+      soloProveedoresCount: prov,
+    };
+  }, [invitadosActivos]);
   const progreso = totalInvitados
     ? Math.round((asistieronCount / totalInvitados) * 100)
     : 0;
 
+  const {
+    invitadosFiltradosPorTipo,
+    tipoTotalCount,
+    tipoAsistieronCount,
+    tipoPendientesCount,
+  } = useMemo(() => {
+    const lista =
+      filtroTipo === "todos"
+        ? invitadosActivos
+        : invitadosActivos.filter(
+            (item) => tipoInvitadoEfectivo(item.tipo) === filtroTipo,
+          );
+    let asist = 0;
+    for (const item of lista) {
+      if (invitadoAsistio(item)) asist += 1;
+    }
+    return {
+      invitadosFiltradosPorTipo: lista,
+      tipoTotalCount: lista.length,
+      tipoAsistieronCount: asist,
+      tipoPendientesCount: lista.length - asist,
+    };
+  }, [invitadosActivos, filtroTipo]);
+
   const busquedaLimpia = busqueda.trim();
   const hayBusqueda = busquedaLimpia.length > 0;
 
-  // Global search across the entire event when searching; filtered list otherwise
+  // Global search across ALL event records (Invitado + Proveedor) when searching;
+  // combined Tipo + Status filters otherwise
   const { listaPrincipal, listaIngresaronBusqueda, filtradosTotal } =
     useMemo(() => {
       if (hayBusqueda) {
         const pendientesMatch: EventoInvitadoRow[] = [];
         const ingresaronMatch: EventoInvitadoRow[] = [];
         for (const item of invitadosActivos) {
-          if (!coincideBusquedaInvitado(item, busquedaLimpia)) continue;
+          const itemConTipo =
+            item.tipo === "Invitado" || item.tipo === "Proveedor"
+              ? item
+              : { ...item, tipo: tipoInvitadoEfectivo(item.tipo) };
+          if (!coincideBusquedaInvitado(itemConTipo, busquedaLimpia)) continue;
           if (invitadoAsistio(item)) {
             ingresaronMatch.push(item);
           } else {
@@ -1581,7 +1893,7 @@ export function EventosScreen({
         };
       }
 
-      const filtrados = invitadosActivos.filter((item) => {
+      const filtrados = invitadosFiltradosPorTipo.filter((item) => {
         if (filtro === "pendientes") return !invitadoAsistio(item);
         if (filtro === "ingresaron") return invitadoAsistio(item);
         return true;
@@ -1591,13 +1903,19 @@ export function EventosScreen({
         listaIngresaronBusqueda: [] as EventoInvitadoRow[],
         filtradosTotal: filtrados.length,
       };
-    }, [invitadosActivos, filtro, hayBusqueda, busquedaLimpia]);
+    }, [
+      invitadosActivos,
+      invitadosFiltradosPorTipo,
+      filtro,
+      hayBusqueda,
+      busquedaLimpia,
+    ]);
 
   const activeSegmentIndex =
     filtro === "todos" ? "0" : filtro === "pendientes" ? "1" : "2";
   const esEventoHoy = config.fechaEvento === hoyCR;
   const syncTimeLabel = formatSyncTime(ultimaSyncIso);
-  const savingNuevo = savingNuevoMode !== null;
+  const savingNuevo = savingNuevoMode !== null || resolviendoDuplicadoId !== null;
   const esperandoPrimerCargaEvento =
     Boolean(eventoSeleccionadoClave) &&
     online &&
@@ -1607,6 +1925,8 @@ export function EventosScreen({
   const renderGuestRow = (invitado: EventoInvitadoRow) => {
     const asistio = invitadoAsistio(invitado);
     const busy = pendingIds.has(invitado.id);
+    const tipo = tipoInvitadoEfectivo(invitado.tipo);
+    const notaTexto = invitado.nota?.trim() ?? "";
     const horaLabel = formatoHoraIngreso(invitado.hora_ingreso);
     const puestoInvitado = normalizarIngresoPor(invitado.ingreso_por);
     const puestoDiferente = Boolean(
@@ -1629,7 +1949,12 @@ export function EventosScreen({
           className={styles.guestMain}
           onClick={() => abrirEdicion(invitado)}
         >
-          <span className={styles.guestName}>{invitado.nombre_invitado}</span>
+          <span className={styles.guestTitleBlock}>
+            <span className={styles.guestName}>{invitado.nombre_invitado}</span>
+            <span className={styles.guestTipo} data-tipo={tipo}>
+              {tipo}
+            </span>
+          </span>
           {mostrarSublinea && (
             <span className={styles.guestMeta}>
               {asistio && horaLabel && (
@@ -1650,6 +1975,12 @@ export function EventosScreen({
               {invitado.placa && (
                 <span className={styles.plateChip}>{invitado.placa}</span>
               )}
+            </span>
+          )}
+          {notaTexto && (
+            <span className={styles.guestNote}>
+              <StickyNote size={11} aria-hidden />
+              <span>{notaTexto}</span>
             </span>
           )}
         </button>
@@ -1798,7 +2129,7 @@ export function EventosScreen({
                 <button
                   type="button"
                   className={styles.iconBtn}
-                  aria-label="Agregar invitado al evento"
+                  aria-label="Agregar persona al evento"
                   onClick={() => abrirNuevoInvitado()}
                 >
                   <UserPlus size={19} aria-hidden />
@@ -1871,8 +2202,8 @@ export function EventosScreen({
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}
-                placeholder="Buscar nombre, cédula o placa"
-                aria-label="Buscar invitado por nombre, cédula o placa"
+                placeholder="Buscar nombre, cédula, placa o nota"
+                aria-label="Buscar invitado o proveedor por nombre, cédula, placa, tipo o nota"
                 value={busqueda}
                 onChange={(event) => setBusqueda(event.target.value)}
                 onKeyDown={(event) => {
@@ -1898,41 +2229,85 @@ export function EventosScreen({
             </div>
           </div>
 
+          {hayBusqueda && filtroTipo !== "todos" && (
+            <p className={styles.searchScopeHint} role="status">
+              <Search size={12} aria-hidden />
+              <span>Buscando en invitados y proveedores</span>
+            </p>
+          )}
+
           {!hayBusqueda && (
-            <div
-              className={styles.segmented}
-              role="group"
-              aria-label="Filtrar invitados"
-              data-active-index={activeSegmentIndex}
-            >
-              <span className={styles.segmentIndicator} aria-hidden />
-              <button
-                type="button"
-                className={styles.segmentBtn}
-                aria-pressed={filtro === "todos"}
-                onClick={() => setFiltro("todos")}
+            <div className={styles.filtersWrap}>
+              <div
+                className={styles.segmented}
+                role="group"
+                aria-label="Filtrar por estado de ingreso"
+                data-active-index={activeSegmentIndex}
               >
-                <span>Todos</span>
-                <span className={styles.segmentCount}>{totalInvitados}</span>
-              </button>
-              <button
-                type="button"
-                className={styles.segmentBtn}
-                aria-pressed={filtro === "pendientes"}
-                onClick={() => setFiltro("pendientes")}
+                <span className={styles.segmentIndicator} aria-hidden />
+                <button
+                  type="button"
+                  className={styles.segmentBtn}
+                  aria-pressed={filtro === "todos"}
+                  onClick={() => setFiltro("todos")}
+                >
+                  <span>Todos</span>
+                  <span className={styles.segmentCount}>{tipoTotalCount}</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.segmentBtn}
+                  aria-pressed={filtro === "pendientes"}
+                  onClick={() => setFiltro("pendientes")}
+                >
+                  <span>Pendientes</span>
+                  <span className={styles.segmentCount}>{tipoPendientesCount}</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.segmentBtn}
+                  aria-pressed={filtro === "ingresaron"}
+                  onClick={() => setFiltro("ingresaron")}
+                >
+                  <span>Ingresaron</span>
+                  <span className={styles.segmentCount}>{tipoAsistieronCount}</span>
+                </button>
+              </div>
+
+              <div
+                className={styles.tipoFilterRow}
+                role="group"
+                aria-label="Filtrar por tipo"
               >
-                <span>Pendientes</span>
-                <span className={styles.segmentCount}>{pendientesCount}</span>
-              </button>
-              <button
-                type="button"
-                className={styles.segmentBtn}
-                aria-pressed={filtro === "ingresaron"}
-                onClick={() => setFiltro("ingresaron")}
-              >
-                <span>Ingresaron</span>
-                <span className={styles.segmentCount}>{asistieronCount}</span>
-              </button>
+                <button
+                  type="button"
+                  className={styles.tipoFilterBtn}
+                  aria-pressed={filtroTipo === "todos"}
+                  onClick={() => setFiltroTipo("todos")}
+                >
+                  <span>Todos</span>
+                  <span className={styles.tipoFilterCount}>{totalInvitados}</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.tipoFilterBtn}
+                  aria-pressed={filtroTipo === "Invitado"}
+                  onClick={() => setFiltroTipo("Invitado")}
+                >
+                  <span>Invitados</span>
+                  <span className={styles.tipoFilterCount}>{soloInvitadosCount}</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.tipoFilterBtn}
+                  data-tipo="Proveedor"
+                  aria-pressed={filtroTipo === "Proveedor"}
+                  onClick={() => setFiltroTipo("Proveedor")}
+                >
+                  <span>Proveedores</span>
+                  <span className={styles.tipoFilterCount}>{soloProveedoresCount}</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -1940,7 +2315,7 @@ export function EventosScreen({
           !invitadosActivos.length ? (
             <div
               className={styles.skeletonCard}
-              aria-label="Cargando lista de invitados"
+              aria-label="Cargando lista del evento"
             >
               {[0, 1, 2, 3, 4].map((index) => (
                 <div key={index} className={styles.skeletonRow}>
@@ -1957,9 +2332,9 @@ export function EventosScreen({
               <span className={styles.emptyIcon} aria-hidden>
                 <CalendarCheck2 size={26} />
               </span>
-              <h2>Este evento no tiene invitados</h2>
+              <h2>Este evento no tiene registros</h2>
               <p>
-                Agrega un invitado directamente o cambia a otro evento activo.
+                Agrega un invitado o proveedor directamente o cambia a otro evento activo.
               </p>
               <div className={styles.emptyActions}>
                 <button
@@ -1968,7 +2343,7 @@ export function EventosScreen({
                   onClick={() => abrirNuevoInvitado()}
                 >
                   <UserPlus size={18} aria-hidden />
-                  Agregar invitado
+                  Agregar persona
                 </button>
                 <button
                   type="button"
@@ -1987,16 +2362,28 @@ export function EventosScreen({
               <h2>
                 {hayBusqueda
                   ? "Sin coincidencias"
-                  : filtro === "pendientes"
-                    ? "Todos los invitados ingresaron"
-                    : "Aún no hay ingresos"}
+                  : tipoTotalCount === 0 && filtroTipo !== "todos"
+                    ? filtroTipo === "Proveedor"
+                      ? "Sin proveedores registrados"
+                      : "Sin invitados registrados"
+                    : filtro === "pendientes"
+                      ? filtroTipo === "Proveedor"
+                        ? "Todos los proveedores ingresaron"
+                        : filtroTipo === "Invitado"
+                          ? "Todos los invitados ingresaron"
+                          : "Todos ingresaron"
+                      : "Aún no hay ingresos"}
               </h2>
               <p>
                 {hayBusqueda
-                  ? `No encontramos «${busquedaLimpia}» en la lista de este evento.`
-                  : filtro === "pendientes"
-                    ? "Ya se registró el ingreso de toda la lista."
-                    : "Marca el check a la derecha de cada persona cuando llegue al portón."}
+                  ? `No encontramos «${busquedaLimpia}» en invitados ni proveedores de este evento.`
+                  : tipoTotalCount === 0 && filtroTipo !== "todos"
+                    ? filtroTipo === "Proveedor"
+                      ? "Este evento todavía no tiene proveedores en la lista."
+                      : "Este evento todavía no tiene invitados en la lista."
+                    : filtro === "pendientes"
+                      ? "Ya se registró el ingreso de todas las personas en este filtro."
+                      : "Marca el check a la derecha de cada persona cuando llegue al portón."}
               </p>
               <div className={styles.emptyActions}>
                 {hayBusqueda ? (
@@ -2020,13 +2407,36 @@ export function EventosScreen({
                       Limpiar búsqueda
                     </button>
                   </>
+                ) : tipoTotalCount === 0 && filtroTipo !== "todos" ? (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.primaryBtn}
+                      onClick={() => abrirNuevoInvitado()}
+                    >
+                      <UserPlus size={18} aria-hidden />
+                      {filtroTipo === "Proveedor"
+                        ? "Agregar proveedor"
+                        : "Agregar invitado"}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      onClick={() => {
+                        setFiltroTipo("todos");
+                        setFiltro("todos");
+                      }}
+                    >
+                      Ver todos ({totalInvitados})
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="button"
                     className={styles.secondaryBtn}
                     onClick={() => setFiltro("todos")}
                   >
-                    Ver todos ({totalInvitados})
+                    Ver todos ({tipoTotalCount})
                   </button>
                 )}
               </div>
@@ -2157,10 +2567,12 @@ export function EventosScreen({
                 <strong>Exportar a Google Sheets</strong>
                 <span className={styles.optionMeta}>
                   {totalInvitados === 0
-                    ? "Sin invitados para exportar"
-                    : `${totalInvitados} ${
-                        totalInvitados === 1 ? "invitado" : "invitados"
-                      }`}
+                    ? "Sin registros para exportar"
+                    : soloProveedoresCount > 0
+                      ? `${soloInvitadosCount} inv. · ${soloProveedoresCount} prov.`
+                      : `${totalInvitados} ${
+                          totalInvitados === 1 ? "persona" : "personas"
+                        }`}
                 </span>
               </span>
             </button>
@@ -2264,7 +2676,7 @@ export function EventosScreen({
             setConfirmarAnularInline(false);
           }
         }}
-        title={editando?.nombre_invitado ?? "Detalle del invitado"}
+        title={editando?.nombre_invitado ?? "Detalle"}
         swipeToClose
       >
         {editando && (
@@ -2299,6 +2711,52 @@ export function EventosScreen({
                 </div>
               </div>
             </div>
+
+            <div className={styles.sheetField}>
+              <span>Tipo</span>
+              <div
+                className={styles.tipoGrid}
+                role="radiogroup"
+                aria-label="Tipo de persona"
+              >
+                {TIPO_INVITADO_OPCIONES.map((opcion) => {
+                  const selected = editTipo === opcion;
+                  return (
+                    <button
+                      key={opcion}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={styles.tipoChoice}
+                      data-selected={selected ? "true" : undefined}
+                      data-tipo={opcion}
+                      disabled={savingEdit}
+                      onClick={() => setEditTipo(opcion)}
+                    >
+                      {opcion}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className={styles.sheetField}>
+              <span>Nota</span>
+              <textarea
+                className={styles.noteInput}
+                rows={2}
+                placeholder="Ej. Acompañante, equipo de sonido, VIP…"
+                maxLength={INVITADO_NOTA_MAX}
+                value={editNota}
+                disabled={savingEdit}
+                onChange={(event) => setEditNota(event.target.value)}
+              />
+              {editNota.length >= 400 && (
+                <span className={styles.charCount}>
+                  {editNota.length}/{INVITADO_NOTA_MAX}
+                </span>
+              )}
+            </label>
 
             <label className={styles.sheetField}>
               <span>Placa de vehículo</span>
@@ -2519,99 +2977,329 @@ export function EventosScreen({
         )}
       </BottomSheet>
 
-      {/* Sheet to add a walk-in guest */}
+      {/* Sheet to add a walk-in guest / provider */}
       <BottomSheet
         open={nuevoAbierto}
         onClose={() => {
-          if (!savingNuevo) setNuevoAbierto(false);
+          if (!savingNuevo) {
+            setNuevoAbierto(false);
+            setDuplicadoWalkIn(null);
+            setNuevoError("");
+          }
         }}
-        title="Agregar invitado"
+        title={duplicadoWalkIn ? "Dato repetido" : "Agregar persona"}
         swipeToClose
       >
-        <form
-          className={styles.sheetStack}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void guardarNuevoInvitado(true);
-          }}
-        >
-          <label className={styles.sheetField}>
-            <span>Nombre completo</span>
-            <input
-              type="text"
-              className={styles.textInput}
-              placeholder="Nombre y apellidos"
-              maxLength={200}
-              value={nuevoNombre}
-              disabled={savingNuevo}
-              onChange={(event) => setNuevoNombre(event.target.value)}
-              required
-            />
-          </label>
+        {duplicadoWalkIn ? (
+          <div className={styles.sheetStack}>
+            <div className={styles.dupBanner} role="alert">
+              <div className={styles.dupBannerHead}>
+                <TriangleAlert size={18} aria-hidden />
+                <strong>Ya existe un registro parecido</strong>
+              </div>
+              <span className={styles.dupReasonChip}>
+                {textoMotivoDuplicado(duplicadoWalkIn.grupo.motivo)}
+              </span>
+              <p className={styles.dupBannerCopy}>
+                Toca el registro que deseas dejar en la lista del evento.
+              </p>
+            </div>
 
-          <label className={styles.sheetField}>
-            <span>Cédula (opcional)</span>
-            <input
-              type="text"
-              className={styles.textInput}
-              placeholder="Sin cédula"
-              maxLength={80}
-              value={nuevoId}
-              disabled={savingNuevo}
-              onChange={(event) => setNuevoId(event.target.value)}
-            />
-          </label>
+            <div className={styles.dupChoices}>
+              {duplicadoWalkIn.existentes.map((existente) => {
+                const asistioExistente = invitadoAsistio(existente);
+                const tipoExistente = tipoInvitadoEfectivo(existente.tipo);
+                const horaExistente = formatoHoraIngreso(existente.hora_ingreso);
+                const notaExistente = existente.nota?.trim() ?? "";
+                const busyThis = resolviendoDuplicadoId === existente.id;
+                return (
+                  <button
+                    key={existente.id}
+                    type="button"
+                    className={styles.dupCard}
+                    data-origin="existente"
+                    disabled={savingNuevo}
+                    onClick={() => void handleElegirExistenteDuplicado(existente)}
+                  >
+                    <span className={styles.dupCardBadges}>
+                      <span className={styles.dupOriginBadge}>Ya en la lista</span>
+                      <span
+                        className={styles.dupStatusBadge}
+                        data-checked={asistioExistente ? "true" : undefined}
+                      >
+                        {asistioExistente
+                          ? `Ingresó${horaExistente ? ` · ${horaExistente}` : ""}`
+                          : "Pendiente"}
+                      </span>
+                    </span>
 
-          <label className={styles.sheetField}>
-            <span>Placa (opcional)</span>
-            <input
-              type="text"
-              className={`${styles.textInput} ${styles.plateInput}`}
-              placeholder="Ej. ABC-123"
-              autoCapitalize="characters"
-              autoCorrect="off"
-              spellCheck={false}
-              maxLength={32}
-              value={nuevoPlaca}
-              disabled={savingNuevo}
-              onChange={(event) => setNuevoPlaca(event.target.value)}
-            />
-          </label>
+                    <span className={styles.dupCardNameBlock}>
+                      <strong className={styles.dupCardName}>
+                        {existente.nombre_invitado}
+                      </strong>
+                      <span className={styles.guestTipo} data-tipo={tipoExistente}>
+                        {tipoExistente}
+                      </span>
+                    </span>
 
-          {nuevoError && (
-            <p className={styles.sheetError} role="alert">
-              <TriangleAlert size={16} aria-hidden />
-              <span>{nuevoError}</span>
-            </p>
-          )}
+                    {(existente.id_invitado ||
+                      existente.placa ||
+                      (asistioExistente && existente.ingreso_por)) && (
+                      <span className={styles.dupCardMeta}>
+                        {existente.id_invitado && (
+                          <span>Cédula: {existente.id_invitado}</span>
+                        )}
+                        {existente.placa && (
+                          <span className={styles.plateChip}>{existente.placa}</span>
+                        )}
+                        {asistioExistente && existente.ingreso_por && (
+                          <span className={styles.otherGate}>
+                            <MapPin size={11} aria-hidden />
+                            {existente.ingreso_por}
+                          </span>
+                        )}
+                      </span>
+                    )}
 
-          <div className={styles.sheetActions}>
-            <button
-              type="submit"
-              className={styles.primaryBtn}
-              disabled={savingNuevo || !nuevoNombre.trim()}
-            >
-              {savingNuevoMode === "ingresar" ? (
-                <LoaderCircle size={18} className={styles.spin} aria-hidden />
-              ) : (
-                <UserPlus size={18} aria-hidden />
-              )}
-              Agregar y dar ingreso
-            </button>
+                    {notaExistente && (
+                      <span className={styles.dupCardNote}>
+                        <StickyNote size={12} aria-hidden />
+                        <span>{notaExistente}</span>
+                      </span>
+                    )}
+
+                    <span className={styles.dupCardAction}>
+                      {busyThis ? (
+                        <LoaderCircle size={15} className={styles.spin} aria-hidden />
+                      ) : (
+                        <Check size={15} aria-hidden />
+                      )}
+                      {duplicadoWalkIn.marcarIngreso && !asistioExistente
+                        ? "Dejar este y dar ingreso"
+                        : "Dejar este registro"}
+                    </span>
+                  </button>
+                );
+              })}
+
+              {(() => {
+                const objetivoPrincipal = duplicadoWalkIn.existentes[0];
+                const objetivoAsistio = invitadoAsistio(objetivoPrincipal);
+                const placaNueva = nuevoPlaca.trim().toUpperCase();
+                const notaNueva = limpiarNotaInvitado(nuevoNota);
+                const busyNuevo = resolviendoDuplicadoId === "nuevo";
+                return (
+                  <button
+                    type="button"
+                    className={styles.dupCard}
+                    data-origin="nuevo"
+                    disabled={savingNuevo}
+                    onClick={() => void handleElegirNuevoDuplicado(objetivoPrincipal)}
+                  >
+                    <span className={styles.dupCardBadges}>
+                      <span className={styles.dupOriginBadge} data-new="true">
+                        Dato nuevo
+                      </span>
+                      {objetivoAsistio && (
+                        <span className={styles.dupStatusBadge} data-checked="true">
+                          Conserva ingreso
+                        </span>
+                      )}
+                    </span>
+
+                    <span className={styles.dupCardNameBlock}>
+                      <strong className={styles.dupCardName}>
+                        {nuevoNombre.trim()}
+                      </strong>
+                      <span className={styles.guestTipo} data-tipo={nuevoTipo}>
+                        {nuevoTipo}
+                      </span>
+                    </span>
+
+                    {(nuevoId.trim() || placaNueva) && (
+                      <span className={styles.dupCardMeta}>
+                        {nuevoId.trim() && <span>Cédula: {nuevoId.trim()}</span>}
+                        {placaNueva && (
+                          <span className={styles.plateChip}>{placaNueva}</span>
+                        )}
+                      </span>
+                    )}
+
+                    {notaNueva && (
+                      <span className={styles.dupCardNote}>
+                        <StickyNote size={12} aria-hidden />
+                        <span>{notaNueva}</span>
+                      </span>
+                    )}
+
+                    <span className={styles.dupCardAction} data-primary="true">
+                      {busyNuevo ? (
+                        <LoaderCircle size={15} className={styles.spin} aria-hidden />
+                      ) : (
+                        <Check size={15} aria-hidden />
+                      )}
+                      {duplicadoWalkIn.existentes.length > 1
+                        ? `Reemplazar a ${objetivoPrincipal.nombre_invitado}`
+                        : duplicadoWalkIn.marcarIngreso && !objetivoAsistio
+                          ? "Reemplazar con este y dar ingreso"
+                          : "Reemplazar con este dato"}
+                    </span>
+                  </button>
+                );
+              })()}
+            </div>
+
+            {nuevoError && (
+              <p className={styles.sheetError} role="alert">
+                <TriangleAlert size={16} aria-hidden />
+                <span>{nuevoError}</span>
+              </p>
+            )}
 
             <button
               type="button"
               className={styles.secondaryBtn}
-              disabled={savingNuevo || !nuevoNombre.trim()}
-              onClick={() => void guardarNuevoInvitado(false)}
+              disabled={savingNuevo}
+              onClick={() => {
+                setDuplicadoWalkIn(null);
+                setNuevoError("");
+              }}
             >
-              {savingNuevoMode === "solo" && (
-                <LoaderCircle size={16} className={styles.spin} aria-hidden />
-              )}
-              Solo agregar a la lista
+              Volver y corregir datos
             </button>
           </div>
-        </form>
+        ) : (
+          <form
+            className={styles.sheetStack}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void guardarNuevoInvitado(true);
+            }}
+          >
+            <div className={styles.sheetField}>
+              <span>Tipo</span>
+              <div
+                className={styles.tipoGrid}
+                role="radiogroup"
+                aria-label="Tipo de persona"
+              >
+                {TIPO_INVITADO_OPCIONES.map((opcion) => {
+                  const selected = nuevoTipo === opcion;
+                  return (
+                    <button
+                      key={opcion}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={styles.tipoChoice}
+                      data-selected={selected ? "true" : undefined}
+                      data-tipo={opcion}
+                      disabled={savingNuevo}
+                      onClick={() => setNuevoTipo(opcion)}
+                    >
+                      {opcion}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className={styles.sheetField}>
+              <span>Nombre completo</span>
+              <input
+                type="text"
+                className={styles.textInput}
+                placeholder="Nombre y apellidos"
+                maxLength={200}
+                value={nuevoNombre}
+                disabled={savingNuevo}
+                onChange={(event) => setNuevoNombre(event.target.value)}
+                required
+              />
+            </label>
+
+            <label className={styles.sheetField}>
+              <span>Cédula (opcional)</span>
+              <input
+                type="text"
+                className={styles.textInput}
+                placeholder="Sin cédula"
+                maxLength={80}
+                value={nuevoId}
+                disabled={savingNuevo}
+                onChange={(event) => setNuevoId(event.target.value)}
+              />
+            </label>
+
+            <label className={styles.sheetField}>
+              <span>Placa (opcional)</span>
+              <input
+                type="text"
+                className={`${styles.textInput} ${styles.plateInput}`}
+                placeholder="Ej. ABC-123"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                maxLength={32}
+                value={nuevoPlaca}
+                disabled={savingNuevo}
+                onChange={(event) => setNuevoPlaca(event.target.value)}
+              />
+            </label>
+
+            <label className={styles.sheetField}>
+              <span>Nota (opcional)</span>
+              <textarea
+                className={styles.noteInput}
+                rows={2}
+                placeholder="Ej. Empresa, equipo o indicación…"
+                maxLength={INVITADO_NOTA_MAX}
+                value={nuevoNota}
+                disabled={savingNuevo}
+                onChange={(event) => setNuevoNota(event.target.value)}
+              />
+              {nuevoNota.length >= 400 && (
+                <span className={styles.charCount}>
+                  {nuevoNota.length}/{INVITADO_NOTA_MAX}
+                </span>
+              )}
+            </label>
+
+            {nuevoError && (
+              <p className={styles.sheetError} role="alert">
+                <TriangleAlert size={16} aria-hidden />
+                <span>{nuevoError}</span>
+              </p>
+            )}
+
+            <div className={styles.sheetActions}>
+              <button
+                type="submit"
+                className={styles.primaryBtn}
+                disabled={savingNuevo || !nuevoNombre.trim()}
+              >
+                {savingNuevoMode === "ingresar" ? (
+                  <LoaderCircle size={18} className={styles.spin} aria-hidden />
+                ) : (
+                  <UserPlus size={18} aria-hidden />
+                )}
+                Agregar y dar ingreso
+              </button>
+
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                disabled={savingNuevo || !nuevoNombre.trim()}
+                onClick={() => void guardarNuevoInvitado(false)}
+              >
+                {savingNuevoMode === "solo" && (
+                  <LoaderCircle size={16} className={styles.spin} aria-hidden />
+                )}
+                Solo agregar a la lista
+              </button>
+            </div>
+          </form>
+        )}
       </BottomSheet>
 
       {/* Confirmation sheet before unchecking directly from the list */}
@@ -2644,8 +3332,8 @@ export function EventosScreen({
             </div>
 
             <p className={styles.warningCopy}>
-              Si confirmas, se borrará la hora y el puesto registrados para este
-              invitado.
+              Si confirmas, se borrará la hora y el puesto registrados para esta
+              persona.
             </p>
 
             <div className={styles.sheetActions}>

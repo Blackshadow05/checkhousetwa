@@ -6,7 +6,9 @@ import {
   claveEvento,
   invitadoAsistio,
   ordenarInvitados,
+  tipoInvitadoEfectivo,
   type EventoResumen,
+  type TipoInvitado,
 } from "@/lib/eventos-invitados";
 import type {
   Database,
@@ -25,7 +27,7 @@ export async function getEventosResumen(
   for (let offset = 0; ; offset += PAGE_SIZE) {
     const { data, error } = await client
       .from(EVENTOS_INVITADOS_TABLE)
-      .select("nombre_evento, fecha_evento, hora_ingreso, fecha_ingreso")
+      .select("nombre_evento, fecha_evento, hora_ingreso, fecha_ingreso, tipo")
       .order("fecha_evento", { ascending: false })
       .order("nombre_evento", { ascending: true })
       .range(offset, offset + PAGE_SIZE - 1);
@@ -34,9 +36,12 @@ export async function getEventosResumen(
       const clave = claveEvento(row.nombre_evento, row.fecha_evento);
       const actual = mapa.get(clave);
       const asistio = invitadoAsistio(row) ? 1 : 0;
+      const esProveedor = tipoInvitadoEfectivo(row.tipo) === "Proveedor";
       if (actual) {
         actual.total += 1;
         actual.asistieron += asistio;
+        actual.invitadosTotal = (actual.invitadosTotal ?? 0) + (esProveedor ? 0 : 1);
+        actual.proveedoresTotal = (actual.proveedoresTotal ?? 0) + (esProveedor ? 1 : 0);
       } else {
         mapa.set(clave, {
           clave,
@@ -44,6 +49,8 @@ export async function getEventosResumen(
           fecha_evento: row.fecha_evento,
           total: 1,
           asistieron: asistio,
+          invitadosTotal: esProveedor ? 0 : 1,
+          proveedoresTotal: esProveedor ? 1 : 0,
         });
       }
     }
@@ -194,6 +201,8 @@ export async function actualizarDatosInvitado(
     nombre_invitado?: string;
     id_invitado?: string | null;
     placa?: string | null;
+    tipo?: TipoInvitado;
+    nota?: string | null;
     fecha_ingreso?: string | null;
     hora_ingreso?: string | null;
     ingreso_por?: string | null;
@@ -201,6 +210,32 @@ export async function actualizarDatosInvitado(
   soloSiNoIngreso: boolean = Boolean(cambios.hora_ingreso || cambios.fecha_ingreso),
 ): Promise<ResultadoActualizacionInvitado> {
   return actualizarInvitado(client, id, cambios, soloSiNoIngreso);
+}
+
+/** Reemplaza datos editables de un registro existente dentro del mismo evento sin alterar su ingreso. */
+export async function reemplazarInvitadoEnEvento(
+  client: EventosClient,
+  id: string,
+  nombreEvento: string,
+  fechaEvento: string,
+  cambios: {
+    nombre_invitado: string;
+    id_invitado: string | null;
+    placa: string | null;
+    tipo: TipoInvitado;
+    nota: string | null;
+  },
+): Promise<boolean> {
+  const { data, error } = await client
+    .from(EVENTOS_INVITADOS_TABLE)
+    .update(cambios)
+    .eq("id", id)
+    .eq("nombre_evento", nombreEvento)
+    .eq("fecha_evento", fechaEvento)
+    .select("id")
+    .maybeSingle();
+  if (error) throw error;
+  return Boolean(data);
 }
 
 /** Edita un invitado solo si ya tiene ingreso (p. ej. corregir la hora). null si no existe o no ha ingresado. */

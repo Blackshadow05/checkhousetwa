@@ -1,3 +1,5 @@
+import type { TipoInvitado } from "@/lib/eventos-invitados";
+
 export type EventoEnlaceCompartido = {
   id: string;
   token: string;
@@ -13,6 +15,8 @@ export type InvitadoPublico = {
   id: string;
   nombre_invitado: string;
   placa: string | null;
+  tipo: TipoInvitado;
+  nota: string | null;
   hora_ingreso: string | null;
   fecha_ingreso: string | null;
   ingreso_por: string | null;

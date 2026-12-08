@@ -17,7 +17,7 @@ import {
   type AlcanceExportacion,
 } from "@/lib/eventos-export";
 import { crearArchivoXlsxEvento } from "@/lib/eventos-xlsx";
-import { invitadoAsistio } from "@/lib/eventos-invitados";
+import { invitadoAsistio, tipoInvitadoEfectivo } from "@/lib/eventos-invitados";
 import { fechaTexto } from "@/lib/fechas";
 import type { EventoInvitadoRow } from "@/types/database";
 import styles from "./eventos-export-sheet.module.css";
@@ -146,10 +146,15 @@ export function EventosExportSheet({
   }
 
   const totalCount = invitados.length;
-  const ingresaronCount = useMemo(
-    () => invitados.filter((item) => invitadoAsistio(item)).length,
-    [invitados],
-  );
+  const { ingresaronCount, proveedoresCount } = useMemo(() => {
+    let ingresaron = 0;
+    let proveedores = 0;
+    for (const item of invitados) {
+      if (invitadoAsistio(item)) ingresaron += 1;
+      if (tipoInvitadoEfectivo(item.tipo) === "Proveedor") proveedores += 1;
+    }
+    return { ingresaronCount: ingresaron, proveedoresCount: proveedores };
+  }, [invitados]);
   const pendientesCount = totalCount - ingresaronCount;
 
   const listaExportar = useMemo(
@@ -233,7 +238,7 @@ export function EventosExportSheet({
     }
     setCopied(true);
     setFeedback(
-      `Tabla copiada (${listaExportar.length} ${listaExportar.length === 1 ? "invitado" : "invitados"}). Pégala en la celda A1 de tu hoja.`,
+      `Tabla copiada (${listaExportar.length} ${listaExportar.length === 1 ? "persona" : "personas"}). Pégala en la celda A1 de tu hoja.`,
     );
   };
 
@@ -251,11 +256,12 @@ export function EventosExportSheet({
             <span>
               {fechaTexto(fechaEvento)} · {ingresaronCount} ingresaron ·{" "}
               {pendientesCount} pendientes
+              {proveedoresCount > 0 ? ` · ${proveedoresCount} prov.` : ""}
             </span>
           </div>
           <span className={styles.countBadge}>
             {listaExportar.length}{" "}
-            {listaExportar.length === 1 ? "invitado" : "invitados"}
+            {listaExportar.length === 1 ? "persona" : "personas"}
           </span>
         </div>
 
@@ -264,7 +270,7 @@ export function EventosExportSheet({
           <div
             className={styles.scopeGroup}
             role="group"
-            aria-label="Invitados a exportar"
+            aria-label="Registros a exportar"
           >
             <button
               type="button"
@@ -298,7 +304,7 @@ export function EventosExportSheet({
 
         {sinFilas && (
           <p className={styles.emptyNotice} role="status">
-            No hay invitados en este filtro para exportar.
+            No hay personas en este filtro para exportar.
           </p>
         )}
 
@@ -312,7 +318,7 @@ export function EventosExportSheet({
             </span>
             <div className={styles.optionCopy}>
               <h3>Google Sheets</h3>
-              <p>Listo para abrir en Google Sheets.</p>
+              <p>Incluye tipo y notas, listo para Google Sheets.</p>
             </div>
           </div>
 

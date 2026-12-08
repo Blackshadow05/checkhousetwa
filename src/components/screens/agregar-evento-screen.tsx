@@ -5,9 +5,11 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  Briefcase,
   CalendarPlus,
   Camera,
   Check,
+  Copy,
   FileText,
   Images,
   LoaderCircle,
@@ -19,21 +21,41 @@ import {
   TriangleAlert,
   Upload,
   UserPlus,
+  Users,
   X,
 } from "lucide-react";
 import { eliminarEvento, fetchEventosResumen } from "@/app/actions/eventos";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { DateInput } from "@/components/ui/date-input";
 import { useAgregarEvento } from "@/hooks/use-agregar-evento";
-import type { EventoResumen, InvitadoEscaneado } from "@/lib/eventos-invitados";
+import {
+  formatoHoraIngreso,
+  INVITADO_NOTA_MAX,
+  TIPO_INVITADO_OPCIONES,
+  tipoInvitadoEfectivo,
+  type EventoResumen,
+  type InvitadoEscaneado,
+  type MotivoDuplicado,
+  type TipoInvitado,
+} from "@/lib/eventos-invitados";
 import { fechaTexto } from "@/lib/fechas";
 import { idbGet, idbPut, IDB_STORES } from "@/lib/idb/database";
 import styles from "./agregar-evento-screen.module.css";
 
 const RESUMEN_SNAPSHOT_ID = "eventos-resumen-v1";
 
+type FiltroRevision = "todos" | "invitados" | "proveedores" | "dudas";
+
+function personaCount(count: number) {
+  return `${count} ${count === 1 ? "persona" : "personas"}`;
+}
+
 function invitadoCount(count: number) {
   return `${count} ${count === 1 ? "invitado" : "invitados"}`;
+}
+
+function proveedorCount(count: number) {
+  return `${count} ${count === 1 ? "proveedor" : "proveedores"}`;
 }
 
 function paginaCount(count: number) {
@@ -44,6 +66,57 @@ function dudaCount(count: number) {
   return `${count} ${count === 1 ? "dato con duda" : "datos con duda"}`;
 }
 
+function duplicadoCount(count: number) {
+  return `${count} ${count === 1 ? "repetido" : "repetidos"}`;
+}
+
+function motivoDuplicadoTexto(motivo: MotivoDuplicado) {
+  if (motivo === "nombre_y_id") return "Nombre y cédula repetidos";
+  if (motivo === "id") return "Cédula repetida";
+  return "Nombre repetido";
+}
+
+function TipoEscaneoSelector({
+  value,
+  disabled,
+  onChange,
+  labelId,
+}: {
+  value: TipoInvitado;
+  disabled?: boolean;
+  onChange: (tipo: TipoInvitado) => void;
+  labelId?: string;
+}) {
+  return (
+    <div
+      className={styles.tipoSelector}
+      role="group"
+      aria-labelledby={labelId}
+      aria-label={labelId ? undefined : "Tipo de lista a escanear"}
+    >
+      {TIPO_INVITADO_OPCIONES.map((opcion) => {
+        const activo = value === opcion;
+        const esProveedor = opcion === "Proveedor";
+        const Icon = esProveedor ? Briefcase : Users;
+        return (
+          <button
+            key={opcion}
+            type="button"
+            className={styles.tipoOption}
+            data-tipo={esProveedor ? "proveedor" : "invitado"}
+            aria-pressed={activo}
+            disabled={disabled}
+            onClick={() => onChange(opcion)}
+          >
+            <Icon size={17} aria-hidden />
+            <span>{esProveedor ? "Proveedores" : "Invitados"}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function AgregarEventoFeature({ onOpen }: { onOpen: () => void }) {
   return (
     <button type="button" className="pantalla-feature" onClick={onOpen}>
@@ -52,7 +125,7 @@ export function AgregarEventoFeature({ onOpen }: { onOpen: () => void }) {
       </span>
       <span>
         <strong>Agregar evento</strong>
-        <small>Crear evento y escanear lista de invitados</small>
+        <small>Crear evento y escanear listas de invitados y proveedores</small>
       </span>
       <ArrowRight size={21} aria-hidden />
     </button>
@@ -73,15 +146,22 @@ export function AgregarEventoScreen({
   const library = useRef<HTMLInputElement>(null);
   const pdfInput = useRef<HTMLInputElement>(null);
   const anexarFoto = useRef(false);
-  const [soloDudas, setSoloDudas] = useState(false);
+  const [filtroLista, setFiltroLista] = useState<FiltroRevision>("todos");
   const [editandoDudaKey, setEditandoDudaKey] = useState<string | null>(null);
   const [confirmarDescarte, setConfirmarDescarte] = useState(false);
+  const [duplicadosSheetManualOpen, setDuplicadosSheetManualOpen] =
+    useState(false);
+  const [duplicadosSheetDismissedSeq, setDuplicadosSheetDismissedSeq] =
+    useState(0);
+  const [duplicadosResueltosAviso, setDuplicadosResueltosAviso] = useState("");
 
-  // Existing events management (view & delete)
+  // Existing events management (view, add more, delete)
   const [eventos, setEventos] = useState<EventoResumen[]>([]);
   const [loadingEventos, setLoadingEventos] = useState(false);
   const [eventosError, setEventosError] = useState("");
-  const [eventoAEliminar, setEventoAEliminar] = useState<EventoResumen | null>(null);
+  const [eventoAEliminar, setEventoAEliminar] = useState<EventoResumen | null>(
+    null,
+  );
   const [eliminandoEvento, setEliminandoEvento] = useState(false);
   const [eliminarError, setEliminarError] = useState("");
   const [eventoAviso, setEventoAviso] = useState("");
@@ -213,30 +293,112 @@ export function AgregarEventoScreen({
     [flow.invitados],
   );
 
+  const invitadosTipoCount = useMemo(
+    () =>
+      flow.invitados.filter(
+        (item) => tipoInvitadoEfectivo(item.tipo) === "Invitado",
+      ).length,
+    [flow.invitados],
+  );
+
+  const proveedoresTipoCount = useMemo(
+    () =>
+      flow.invitados.filter(
+        (item) => tipoInvitadoEfectivo(item.tipo) === "Proveedor",
+      ).length,
+    [flow.invitados],
+  );
+
+  const keysDuplicadas = useMemo(() => {
+    const set = new Set<string>();
+    for (const grupo of flow.duplicados) {
+      for (const candidato of grupo.candidatos) {
+        if (candidato.origen === "nuevo" && candidato.key) {
+          set.add(candidato.key);
+        }
+      }
+    }
+    return set;
+  }, [flow.duplicados]);
+
+  const filtroEfectivo: FiltroRevision =
+    filtroLista === "dudas" && dudasCount === 0 && editandoDudaKey === null
+      ? "todos"
+      : filtroLista;
+
+  const editandoDudaActivo = reviewing ? editandoDudaKey : null;
+
   const visibles = useMemo(() => {
     const esPrioritario = (item: InvitadoEscaneado) =>
-      item.duda_nombre || item.duda_id || item.key === editandoDudaKey;
-    if (soloDudas && (dudasCount > 0 || editandoDudaKey !== null)) {
-      return flow.invitados.filter(esPrioritario);
-    }
-    const conDuda: InvitadoEscaneado[] = [];
-    const sinDuda: InvitadoEscaneado[] = [];
-    for (const item of flow.invitados) {
-      if (esPrioritario(item)) conDuda.push(item);
-      else sinDuda.push(item);
-    }
-    return [...conDuda, ...sinDuda];
-  }, [flow.invitados, soloDudas, dudasCount, editandoDudaKey]);
+      item.duda_nombre ||
+      item.duda_id ||
+      keysDuplicadas.has(item.key) ||
+      item.key === editandoDudaActivo;
 
-  if (soloDudas && dudasCount === 0 && editandoDudaKey === null) {
-    setSoloDudas(false);
-  }
-  if (confirmarDescarte && !reviewing) {
-    setConfirmarDescarte(false);
-  }
-  if (editandoDudaKey !== null && !reviewing) {
-    setEditandoDudaKey(null);
-  }
+    let base = flow.invitados;
+    if (filtroEfectivo === "invitados") {
+      base = flow.invitados.filter(
+        (item) => tipoInvitadoEfectivo(item.tipo) === "Invitado",
+      );
+    } else if (filtroEfectivo === "proveedores") {
+      base = flow.invitados.filter(
+        (item) => tipoInvitadoEfectivo(item.tipo) === "Proveedor",
+      );
+    } else if (
+      filtroEfectivo === "dudas" &&
+      (dudasCount > 0 || editandoDudaActivo !== null)
+    ) {
+      return flow.invitados.filter(
+        (item) =>
+          item.duda_nombre || item.duda_id || item.key === editandoDudaActivo,
+      );
+    }
+
+    const prioritarios: InvitadoEscaneado[] = [];
+    const resto: InvitadoEscaneado[] = [];
+    for (const item of base) {
+      if (esPrioritario(item)) prioritarios.push(item);
+      else resto.push(item);
+    }
+    return [...prioritarios, ...resto];
+  }, [
+    flow.invitados,
+    filtroEfectivo,
+    dudasCount,
+    editandoDudaActivo,
+    keysDuplicadas,
+  ]);
+
+  const duplicadosSheetOpen =
+    reviewing &&
+    flow.duplicados.length > 0 &&
+    (duplicadosSheetManualOpen ||
+      (flow.duplicadosAvisoSeq > 0 &&
+        flow.duplicadosAvisoSeq > duplicadosSheetDismissedSeq));
+
+  const confirmarDescarteOpen = reviewing && confirmarDescarte;
+
+  const cerrarDuplicadosSheet = () => {
+    setDuplicadosSheetManualOpen(false);
+    setDuplicadosSheetDismissedSeq(flow.duplicadosAvisoSeq);
+  };
+
+  const abrirDuplicadosSheet = () => {
+    setDuplicadosResueltosAviso("");
+    setDuplicadosSheetManualOpen(true);
+  };
+
+  const handleResolverDuplicado = (grupoId: string, uid: string) => {
+    const eraUltimoGrupo = flow.duplicados.length === 1;
+    flow.resolverDuplicado(grupoId, uid);
+    if (eraUltimoGrupo) {
+      setDuplicadosSheetManualOpen(false);
+      setDuplicadosSheetDismissedSeq(flow.duplicadosAvisoSeq);
+      setDuplicadosResueltosAviso(
+        "Datos repetidos resueltos. Ya puedes revisar o subir la lista.",
+      );
+    }
+  };
 
   const pasoIndice =
     flow.fase === "evento"
@@ -246,28 +408,61 @@ export function AgregarEventoScreen({
         : 3;
 
   const abrirCamara = (anexar: boolean) => {
+    setDuplicadosResueltosAviso("");
     anexarFoto.current = anexar;
     camera.current?.click();
   };
 
   const abrirGaleria = (anexar: boolean) => {
+    setDuplicadosResueltosAviso("");
     anexarFoto.current = anexar;
     library.current?.click();
   };
 
   const abrirPdf = (anexar: boolean) => {
+    setDuplicadosResueltosAviso("");
     anexarFoto.current = anexar;
     pdfInput.current?.click();
   };
 
+  const resetUiLocal = () => {
+    setFiltroLista("todos");
+    setEditandoDudaKey(null);
+    setConfirmarDescarte(false);
+    setDuplicadosSheetManualOpen(false);
+    setDuplicadosSheetDismissedSeq(0);
+    setDuplicadosResueltosAviso("");
+  };
+
   const salir = () => {
-    if (flow.fase === "guardado") flow.reiniciar();
+    if (flow.fase === "guardado") {
+      resetUiLocal();
+      flow.reiniciar();
+    }
     onBack();
+  };
+
+  const handleSubir = async () => {
+    setDuplicadosResueltosAviso("");
+    const res = await flow.subir();
+    if (res.bloqueadoPorDuplicados) {
+      setDuplicadosSheetManualOpen(true);
+    }
   };
 
   const porcentajeLectura = flow.progreso
     ? Math.round((flow.progreso.actual / Math.max(1, flow.progreso.total)) * 100)
     : 0;
+
+  const tipoEscaneoPlural =
+    flow.tipoEscaneo === "Proveedor" ? "proveedores" : "invitados";
+  const tipoEscaneoSingular =
+    flow.tipoEscaneo === "Proveedor" ? "proveedor" : "invitado";
+
+  const lecturaTipoPlural =
+    flow.progreso?.tipo === "Proveedor" ? "proveedores" : "invitados";
+
+  const totalProcesadosGuardado = flow.guardados + flow.actualizados;
 
   return (
     <section className={styles.screen} aria-label="Agregar evento">
@@ -282,16 +477,31 @@ export function AgregarEventoScreen({
       </button>
 
       <div className={styles.header}>
-        <h1>Agregar evento</h1>
+        <h1>
+          {flow.eventoExistente && flow.fase !== "evento"
+            ? "Agregar al evento"
+            : "Agregar evento"}
+        </h1>
         {flow.fase !== "evento" && flow.fase !== "guardado" && (
           <button
             type="button"
             className={styles.close}
-            aria-label="Descartar y empezar de nuevo"
+            aria-label={
+              reading
+                ? "Cancelar lectura"
+                : "Descartar y empezar de nuevo"
+            }
             disabled={saving}
             onClick={() => {
+              if (reading) {
+                flow.cancelarLectura();
+                return;
+              }
               if (flow.invitados.length > 0) setConfirmarDescarte(true);
-              else flow.reiniciar();
+              else {
+                resetUiLocal();
+                flow.reiniciar();
+              }
             }}
           >
             <X size={20} aria-hidden />
@@ -301,9 +511,18 @@ export function AgregarEventoScreen({
 
       {flow.fase !== "guardado" && (
         <div className={styles.stepBar} aria-hidden="true">
-          <span className={styles.stepDot} data-active={pasoIndice >= 1 || undefined} />
-          <span className={styles.stepDot} data-active={pasoIndice >= 2 || undefined} />
-          <span className={styles.stepDot} data-active={pasoIndice >= 3 || undefined} />
+          <span
+            className={styles.stepDot}
+            data-active={pasoIndice >= 1 || undefined}
+          />
+          <span
+            className={styles.stepDot}
+            data-active={pasoIndice >= 2 || undefined}
+          />
+          <span
+            className={styles.stepDot}
+            data-active={pasoIndice >= 3 || undefined}
+          />
         </div>
       )}
 
@@ -314,7 +533,7 @@ export function AgregarEventoScreen({
         accept="image/*"
         capture="environment"
         hidden
-        aria-label="Tomar foto de la lista de invitados"
+        aria-label={`Tomar foto de la lista de ${tipoEscaneoPlural}`}
         onChange={(event) => {
           flow.elegirFotos(event.target.files, anexarFoto.current);
           event.target.value = "";
@@ -327,7 +546,7 @@ export function AgregarEventoScreen({
         accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
         multiple
         hidden
-        aria-label="Elegir una o varias imágenes de la lista de invitados"
+        aria-label={`Elegir una o varias imágenes de la lista de ${tipoEscaneoPlural}`}
         onChange={(event) => {
           flow.elegirFotos(event.target.files, anexarFoto.current);
           event.target.value = "";
@@ -340,7 +559,7 @@ export function AgregarEventoScreen({
         accept="application/pdf,.pdf"
         multiple
         hidden
-        aria-label="Elegir uno o varios documentos PDF de la lista de invitados"
+        aria-label={`Elegir uno o varios documentos PDF de la lista de ${tipoEscaneoPlural}`}
         onChange={(event) => {
           flow.elegirFotos(event.target.files, anexarFoto.current);
           event.target.value = "";
@@ -356,8 +575,9 @@ export function AgregarEventoScreen({
           }}
         >
           <p className={styles.subtitle}>
-            Primero crea el evento con su nombre y fecha. Luego podrás escanear
-            imágenes o documentos PDF de la lista de invitados.
+            Crea un evento nuevo con su nombre y fecha para escanear listas de
+            invitados y proveedores, o agrega más registros a un evento ya
+            creado abajo.
           </p>
 
           <label>
@@ -446,7 +666,10 @@ export function AgregarEventoScreen({
           )}
 
           {loadingEventos && eventos.length === 0 ? (
-            <div className={styles.existingSkeletons} aria-label="Cargando eventos">
+            <div
+              className={styles.existingSkeletons}
+              aria-label="Cargando eventos"
+            >
               <div className={styles.existingSkeleton} />
               <div className={styles.existingSkeleton} />
             </div>
@@ -456,51 +679,91 @@ export function AgregarEventoScreen({
             </p>
           ) : (
             <ul className={styles.existingList}>
-              {eventos.map((ev) => (
-                <li key={ev.clave} className={styles.existingItem}>
-                  <div className={styles.existingBody}>
-                    <strong>{ev.nombre_evento}</strong>
-                    <span>
-                      {fechaTexto(ev.fecha_evento)} · {ev.asistieron}/{ev.total}{" "}
-                      ingresaron
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className={styles.deleteEventBtn}
-                    aria-label={`Eliminar evento ${ev.nombre_evento}`}
-                    disabled={eliminandoEvento}
-                    onClick={() => {
-                      setEventoAviso("");
-                      setEliminarError("");
-                      setEventoAEliminar(ev);
-                    }}
-                  >
-                    <Trash2 size={18} aria-hidden />
-                  </button>
-                </li>
-              ))}
+              {eventos.map((ev) => {
+                const prov = ev.proveedoresTotal ?? 0;
+                const inv = ev.invitadosTotal ?? Math.max(0, ev.total - prov);
+                return (
+                  <li key={ev.clave} className={styles.existingItem}>
+                    <div className={styles.existingBody}>
+                      <strong>{ev.nombre_evento}</strong>
+                      <span>
+                        {fechaTexto(ev.fecha_evento)} · {ev.asistieron}/
+                        {ev.total} ingresaron
+                      </span>
+                      {prov > 0 && (
+                        <span className={styles.existingSubMeta}>
+                          {invitadoCount(inv)} · {proveedorCount(prov)}
+                        </span>
+                      )}
+                    </div>
+                    <div className={styles.existingActions}>
+                      <button
+                        type="button"
+                        className={styles.addMoreEventBtn}
+                        aria-label={`Agregar invitados o proveedores a ${ev.nombre_evento}`}
+                        disabled={eliminandoEvento}
+                        onClick={() => {
+                          setEventoAviso("");
+                          resetUiLocal();
+                          flow.abrirEventoExistente(ev);
+                        }}
+                      >
+                        <UserPlus size={16} aria-hidden />
+                        <span>Agregar</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.deleteEventBtn}
+                        aria-label={`Eliminar evento ${ev.nombre_evento}`}
+                        disabled={eliminandoEvento}
+                        onClick={() => {
+                          setEventoAviso("");
+                          setEliminarError("");
+                          setEventoAEliminar(ev);
+                        }}
+                      >
+                        <Trash2 size={18} aria-hidden />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
       )}
 
       {flow.fase !== "evento" && flow.fase !== "guardado" && (
-        <div className={styles.eventPill}>
-          <div className={styles.eventPillBody}>
-            <strong>{flow.nombreEvento}</strong>
-            <span>{fechaTexto(flow.fechaEvento)}</span>
+        <>
+          <div className={styles.eventPill}>
+            <div className={styles.eventPillBody}>
+              <strong>{flow.nombreEvento}</strong>
+              <span>{fechaTexto(flow.fechaEvento)}</span>
+              {(flow.eventoExistente || flow.existentesEvento.length > 0) && (
+                <span className={styles.existingModeMeta}>
+                  {flow.cargandoExistentes
+                    ? "Evento existente · verificando registros…"
+                    : `Evento existente · ${personaCount(flow.existentesEvento.length)} ya registrados`}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className={styles.editEventBtn}
+              disabled={saving || reading}
+              onClick={flow.editarDatosEvento}
+            >
+              <Pencil size={14} aria-hidden />
+              Editar
+            </button>
           </div>
-          <button
-            type="button"
-            className={styles.editEventBtn}
-            disabled={saving || reading}
-            onClick={flow.editarDatosEvento}
-          >
-            <Pencil size={14} aria-hidden />
-            Editar
-          </button>
-        </div>
+          {flow.errorExistentes && (
+            <p className={styles.warnNotice} role="status">
+              <TriangleAlert size={15} aria-hidden />
+              <span>{flow.errorExistentes}</span>
+            </p>
+          )}
+        </>
       )}
 
       {flow.fase === "escanear" && (
@@ -509,13 +772,31 @@ export function AgregarEventoScreen({
             <ScanText size={38} strokeWidth={1.6} />
           </span>
           <div className={styles.startCopy}>
-            <h2>Escanea la lista de invitados</h2>
-            <p>
-              Puedes elegir varias capturas desde galería, tomar fotos o subir
-              un documento PDF. Cada archivo se lee por separado para cuidar la
-              exactitud de nombres y cédulas.
-            </p>
+            <h2>
+              {flow.eventoExistente || flow.existentesEvento.length > 0 ? (
+                <>
+                  Agregar más {tipoEscaneoPlural} a{" "}
+                  <span className={styles.headingEventName}>
+                    {flow.nombreEvento}
+                  </span>
+                </>
+              ) : (
+                `Escanea la lista de ${tipoEscaneoPlural}`
+              )}
+            </h2>
           </div>
+
+          <div className={styles.tipoBlock}>
+            <span id="tipo-escaneo-step2" className={styles.tipoLabel}>
+              ¿Qué lista vas a escanear?
+            </span>
+            <TipoEscaneoSelector
+              labelId="tipo-escaneo-step2"
+              value={flow.tipoEscaneo}
+              onChange={flow.setTipoEscaneo}
+            />
+          </div>
+
           <div className={styles.actions}>
             <button
               type="button"
@@ -523,7 +804,7 @@ export function AgregarEventoScreen({
               onClick={() => abrirGaleria(false)}
             >
               <Images size={21} aria-hidden />
-              Elegir imágenes (1 o varias)
+              Elegir imágenes de {tipoEscaneoPlural}
             </button>
             <button
               type="button"
@@ -544,46 +825,63 @@ export function AgregarEventoScreen({
             <button
               type="button"
               className={styles.ghost}
-              onClick={flow.agregarFilaManual}
+              onClick={() => flow.agregarFilaManual()}
             >
               <UserPlus size={19} aria-hidden />
-              Agregar invitado manualmente
+              Agregar {tipoEscaneoSingular} manualmente
+            </button>
+            <button
+              type="button"
+              className={styles.cancelBtn}
+              onClick={() => {
+                resetUiLocal();
+                flow.reiniciar();
+              }}
+            >
+              <X size={19} aria-hidden />
+              Cancelar
             </button>
           </div>
         </div>
       )}
 
-      {picked && (flow.fotoUrl || flow.archivoPdfNombre) && (
+      {picked && (
         <>
-          <div className={styles.preview}>
-            {flow.fotoUrl ? (
-              <div
-                className={styles.photo}
-                style={{ backgroundImage: `url("${flow.fotoUrl}")` }}
-                role="img"
-                aria-label="Foto de la lista de invitados"
-              />
-            ) : (
-              <div className={styles.pdfPreview} role="img" aria-label={`Documento PDF ${flow.archivoPdfNombre ?? ""}`}>
-                <span className={styles.pdfBadge} aria-hidden>
-                  <FileText size={40} strokeWidth={1.6} />
+          {(flow.fotoUrl || flow.archivoPdfNombre) && (
+            <div className={styles.preview}>
+              {flow.fotoUrl ? (
+                <div
+                  className={styles.photo}
+                  style={{ backgroundImage: `url("${flow.fotoUrl}")` }}
+                  role="img"
+                  aria-label={`Foto de la lista de ${lecturaTipoPlural}`}
+                />
+              ) : (
+                <div
+                  className={styles.pdfPreview}
+                  role="img"
+                  aria-label={`Documento PDF ${flow.archivoPdfNombre ?? ""}`}
+                >
+                  <span className={styles.pdfBadge} aria-hidden>
+                    <FileText size={40} strokeWidth={1.6} />
+                  </span>
+                  <strong>{flow.archivoPdfNombre}</strong>
+                  <span>Documento PDF</span>
+                </div>
+              )}
+              {reading && <span className={styles.sweep} aria-hidden />}
+              {reading && (
+                <span className={styles.reading} role="status">
+                  <LoaderCircle size={17} className={styles.spin} aria-hidden />
+                  {flow.progreso && flow.progreso.total > 1
+                    ? `Leyendo archivo ${flow.progreso.actual} de ${flow.progreso.total}…`
+                    : flow.archivoPdfNombre
+                      ? `Leyendo PDF de ${lecturaTipoPlural}…`
+                      : `Leyendo ${lecturaTipoPlural}…`}
                 </span>
-                <strong>{flow.archivoPdfNombre}</strong>
-                <span>Documento PDF</span>
-              </div>
-            )}
-            {reading && <span className={styles.sweep} aria-hidden />}
-            {reading && (
-              <span className={styles.reading} role="status">
-                <LoaderCircle size={17} className={styles.spin} aria-hidden />
-                {flow.progreso && flow.progreso.total > 1
-                  ? `Leyendo archivo ${flow.progreso.actual} de ${flow.progreso.total}…`
-                  : flow.archivoPdfNombre
-                    ? "Leyendo PDF…"
-                    : "Leyendo invitados…"}
-              </span>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
           {reading && flow.progreso && flow.progreso.total > 1 && (
             <div className={styles.progressBarWrap} aria-live="polite">
@@ -596,9 +894,22 @@ export function AgregarEventoScreen({
               <p className={styles.progressCaption}>
                 Analizando cada archivo por separado para máxima precisión
                 {flow.progreso.detectadosEnLote > 0
-                  ? ` · ${invitadoCount(flow.progreso.detectadosEnLote)} encontrados`
+                  ? ` · ${personaCount(flow.progreso.detectadosEnLote)} encontrados`
                   : ""}
               </p>
+            </div>
+          )}
+
+          {reading && (
+            <div className={styles.actions}>
+              <button
+                type="button"
+                className={styles.cancelBtn}
+                onClick={flow.cancelarLectura}
+              >
+                <X size={19} aria-hidden />
+                Cancelar
+              </button>
             </div>
           )}
 
@@ -636,8 +947,13 @@ export function AgregarEventoScreen({
         <>
           <div className={styles.reviewSummary}>
             <div className={styles.reviewStats}>
-              <span className={styles.statChip}>
-                {invitadoCount(validosCount)}
+              <span className={styles.statChip} data-tipo="invitado">
+                <Users size={13} aria-hidden />
+                {invitadoCount(invitadosTipoCount)}
+              </span>
+              <span className={styles.statChip} data-tipo="proveedor">
+                <Briefcase size={13} aria-hidden />
+                {proveedorCount(proveedoresTipoCount)}
               </span>
               {flow.paginasEscaneadas > 0 && (
                 <span className={styles.statChip}>
@@ -650,8 +966,54 @@ export function AgregarEventoScreen({
                   {dudaCount(dudasCount)}
                 </span>
               )}
+              {flow.duplicados.length > 0 && (
+                <button
+                  type="button"
+                  className={styles.dupStatBtn}
+                  disabled={saving}
+                  onClick={abrirDuplicadosSheet}
+                >
+                  <Copy size={13} aria-hidden />
+                  {duplicadoCount(flow.duplicados.length)}
+                </button>
+              )}
             </div>
           </div>
+
+          {flow.duplicados.length > 0 && (
+            <div className={styles.dupBanner} role="alert">
+              <div className={styles.dupBannerCopy}>
+                <div className={styles.dupBannerTitle}>
+                  <TriangleAlert size={18} aria-hidden />
+                  <strong>
+                    Encontramos {flow.duplicados.length}{" "}
+                    {flow.duplicados.length === 1
+                      ? "dato repetido"
+                      : "datos repetidos"}
+                  </strong>
+                </div>
+                <p>
+                  Elige el dato que deseas dejar en cada caso antes de subir la
+                  lista.
+                </p>
+              </div>
+              <button
+                type="button"
+                className={styles.dupBannerBtn}
+                disabled={saving}
+                onClick={abrirDuplicadosSheet}
+              >
+                Elegir qué dato dejar
+              </button>
+            </div>
+          )}
+
+          {duplicadosResueltosAviso && flow.duplicados.length === 0 && (
+            <p className={styles.successBanner} role="status" style={{ marginTop: 12 }}>
+              <Check size={16} aria-hidden />
+              <span>{duplicadosResueltosAviso}</span>
+            </p>
+          )}
 
           {flow.aviso && (
             <p className={styles.notice} role="status">
@@ -677,7 +1039,7 @@ export function AgregarEventoScreen({
             </div>
           )}
 
-          {dudasCount > 0 && (
+          {flow.invitados.length > 0 && (
             <div
               className={styles.filterRow}
               role="group"
@@ -686,217 +1048,382 @@ export function AgregarEventoScreen({
               <button
                 type="button"
                 className={styles.filterPill}
-                aria-pressed={!soloDudas}
-                onClick={() => setSoloDudas(false)}
+                aria-pressed={filtroEfectivo === "todos"}
+                onClick={() => setFiltroLista("todos")}
               >
                 Todos ({flow.invitados.length})
               </button>
               <button
                 type="button"
                 className={styles.filterPill}
-                data-doubt="true"
-                aria-pressed={soloDudas}
-                onClick={() => setSoloDudas(true)}
+                aria-pressed={filtroEfectivo === "invitados"}
+                onClick={() => setFiltroLista("invitados")}
               >
-                Por revisar ({dudasCount})
+                Invitados ({invitadosTipoCount})
               </button>
+              <button
+                type="button"
+                className={styles.filterPill}
+                aria-pressed={filtroEfectivo === "proveedores"}
+                onClick={() => setFiltroLista("proveedores")}
+              >
+                Proveedores ({proveedoresTipoCount})
+              </button>
+              {dudasCount > 0 && (
+                <button
+                  type="button"
+                  className={styles.filterPill}
+                  data-doubt="true"
+                  aria-pressed={filtroEfectivo === "dudas"}
+                  onClick={() => setFiltroLista("dudas")}
+                >
+                  Por revisar ({dudasCount})
+                </button>
+              )}
             </div>
           )}
 
-          <ul className={styles.guestList}>
-            {visibles.map((item) => {
-              const idx = flow.invitados.findIndex(
-                (row) => row.key === item.key,
-              );
-              const tieneDuda = item.duda_nombre || item.duda_id;
-              return (
-                <li
-                  key={item.key}
-                  className={styles.guestCard}
-                  data-doubt={tieneDuda ? "true" : undefined}
-                  onFocus={() => {
-                    if (tieneDuda) setEditandoDudaKey(item.key);
-                  }}
-                  onBlur={(event) => {
-                    if (
-                      editandoDudaKey === item.key &&
-                      !event.currentTarget.contains(event.relatedTarget)
-                    ) {
-                      setEditandoDudaKey(null);
+          {visibles.length === 0 ? (
+            <div className={styles.emptyFilterCard}>
+              {flow.invitados.length === 0 ? (
+                <p>
+                  No quedan registros pendientes por subir. Escanea otra lista o
+                  agrega una persona manualmente abajo.
+                </p>
+              ) : (
+                <>
+                  <p>
+                    No hay{" "}
+                    {filtroEfectivo === "proveedores"
+                      ? "proveedores"
+                      : "invitados"}{" "}
+                    en esta lista todavía.
+                  </p>
+                  <button
+                    type="button"
+                    className={styles.emptyFilterBtn}
+                    onClick={() => setFiltroLista("todos")}
+                  >
+                    Ver todos ({flow.invitados.length})
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
+            <ul className={styles.guestList}>
+              {visibles.map((item) => {
+                const idx = flow.invitados.findIndex(
+                  (row) => row.key === item.key,
+                );
+                const tieneDuda = item.duda_nombre || item.duda_id;
+                const esDuplicado = keysDuplicadas.has(item.key);
+                const tipoActual = tipoInvitadoEfectivo(item.tipo);
+                const esProveedor = tipoActual === "Proveedor";
+                return (
+                  <li
+                    key={item.key}
+                    className={styles.guestCard}
+                    data-doubt={tieneDuda ? "true" : undefined}
+                    data-duplicate={
+                      !tieneDuda && esDuplicado ? "true" : undefined
                     }
-                  }}
-                >
-                  <div className={styles.guestHead}>
-                    <span
-                      className={styles.guestIndex}
-                      data-doubt={tieneDuda ? "true" : undefined}
-                    >
-                      #{idx + 1}
-                      {tieneDuda && (
-                        <>
-                          <AlertCircle size={13} aria-hidden />
-                          Revisar dato
-                        </>
-                      )}
-                    </span>
-                    <div className={styles.guestHeadActions}>
-                      {tieneDuda && (
+                    onFocus={() => {
+                      if (tieneDuda) setEditandoDudaKey(item.key);
+                    }}
+                    onBlur={(event) => {
+                      if (
+                        editandoDudaKey === item.key &&
+                        !event.currentTarget.contains(event.relatedTarget)
+                      ) {
+                        setEditandoDudaKey(null);
+                      }
+                    }}
+                  >
+                    <div className={styles.guestHead}>
+                      <div className={styles.guestMetaBadges}>
+                        <span
+                          className={styles.guestIndex}
+                          data-doubt={tieneDuda ? "true" : undefined}
+                        >
+                          #{idx + 1}
+                          {tieneDuda && (
+                            <>
+                              <AlertCircle size={13} aria-hidden />
+                              Revisar dato
+                            </>
+                          )}
+                        </span>
+                        {esDuplicado && (
+                          <button
+                            type="button"
+                            className={styles.dupCardChip}
+                            disabled={saving}
+                            onClick={abrirDuplicadosSheet}
+                          >
+                            <Copy size={12} aria-hidden />
+                            Repetido · Elegir
+                          </button>
+                        )}
+                        {item.reemplazar_id && !esDuplicado && (
+                          <span className={styles.replaceBadge}>
+                            Actualiza existente
+                          </span>
+                        )}
+                      </div>
+                      <div className={styles.guestHeadActions}>
+                        {tieneDuda && (
+                          <button
+                            type="button"
+                            className={styles.okBtn}
+                            disabled={saving}
+                            onClick={() => {
+                              if (editandoDudaKey === item.key) {
+                                setEditandoDudaKey(null);
+                              }
+                              flow.confirmarDuda(item.key);
+                            }}
+                          >
+                            <Check size={14} aria-hidden />
+                            Está bien
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className={styles.okBtn}
+                          className={styles.removeBtn}
+                          aria-label={`Quitar ${esProveedor ? "proveedor" : "invitado"} ${item.nombre_invitado || idx + 1}`}
                           disabled={saving}
-                          onClick={() => {
-                            if (editandoDudaKey === item.key) {
-                              setEditandoDudaKey(null);
-                            }
-                            flow.confirmarDuda(item.key);
-                          }}
+                          onClick={() => flow.eliminarInvitado(item.key)}
                         >
-                          <Check size={14} aria-hidden />
-                          Está bien
+                          <Trash2 size={17} aria-hidden />
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        className={styles.removeBtn}
-                        aria-label={`Quitar invitado ${item.nombre_invitado || idx + 1}`}
-                        disabled={saving}
-                        onClick={() => flow.eliminarInvitado(item.key)}
-                      >
-                        <Trash2 size={17} aria-hidden />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className={styles.fieldGrid}>
-                    <div className={styles.fieldWrap}>
-                      <span
-                        className={styles.fieldLabel}
-                        data-doubt={item.duda_nombre ? "true" : undefined}
-                      >
-                        Nombre completo
-                      </span>
-                      <input
-                        type="text"
-                        className={styles.fieldInput}
-                        data-doubt={item.duda_nombre ? "true" : undefined}
-                        aria-label={`Nombre del invitado ${idx + 1}`}
-                        placeholder="Nombre y apellidos"
-                        value={item.nombre_invitado}
-                        disabled={saving}
-                        onChange={(event) =>
-                          flow.actualizarInvitado(
-                            item.key,
-                            "nombre_invitado",
-                            event.target.value,
-                          )
-                        }
-                      />
+                      </div>
                     </div>
 
-                    <div className={styles.subGrid}>
+                    <div
+                      className={styles.cardTipoToggle}
+                      role="group"
+                      aria-label={`Tipo de persona ${idx + 1}`}
+                    >
+                      {TIPO_INVITADO_OPCIONES.map((opcion) => {
+                        const activo = tipoActual === opcion;
+                        const opcionEsProv = opcion === "Proveedor";
+                        return (
+                          <button
+                            key={opcion}
+                            type="button"
+                            className={styles.cardTipoBtn}
+                            data-tipo={opcionEsProv ? "proveedor" : "invitado"}
+                            aria-pressed={activo}
+                            disabled={saving}
+                            onClick={() =>
+                              flow.actualizarInvitado(item.key, "tipo", opcion)
+                            }
+                          >
+                            {opcion}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className={styles.fieldGrid}>
                       <div className={styles.fieldWrap}>
                         <span
                           className={styles.fieldLabel}
-                          data-doubt={item.duda_id ? "true" : undefined}
+                          data-doubt={item.duda_nombre ? "true" : undefined}
                         >
-                          Cédula (opcional)
+                          Nombre completo
                         </span>
                         <input
                           type="text"
                           className={styles.fieldInput}
-                          data-doubt={item.duda_id ? "true" : undefined}
-                          aria-label={`Cédula del invitado ${idx + 1}`}
-                          placeholder="Sin cédula"
-                          value={item.id_invitado ?? ""}
+                          data-doubt={item.duda_nombre ? "true" : undefined}
+                          aria-label={`Nombre de la persona ${idx + 1}`}
+                          placeholder="Nombre y apellidos"
+                          value={item.nombre_invitado}
                           disabled={saving}
                           onChange={(event) =>
                             flow.actualizarInvitado(
                               item.key,
-                              "id_invitado",
+                              "nombre_invitado",
                               event.target.value,
                             )
                           }
                         />
+                      </div>
+
+                      <div className={styles.subGrid}>
+                        <div className={styles.fieldWrap}>
+                          <span
+                            className={styles.fieldLabel}
+                            data-doubt={item.duda_id ? "true" : undefined}
+                          >
+                            Cédula (opcional)
+                          </span>
+                          <input
+                            type="text"
+                            className={styles.fieldInput}
+                            data-doubt={item.duda_id ? "true" : undefined}
+                            aria-label={`Cédula de la persona ${idx + 1}`}
+                            placeholder="Sin cédula"
+                            value={item.id_invitado ?? ""}
+                            disabled={saving}
+                            onChange={(event) =>
+                              flow.actualizarInvitado(
+                                item.key,
+                                "id_invitado",
+                                event.target.value,
+                              )
+                            }
+                          />
+                        </div>
+
+                        <div className={styles.fieldWrap}>
+                          <span className={styles.fieldLabel}>
+                            Placa (opcional)
+                          </span>
+                          <input
+                            type="text"
+                            className={styles.fieldInput}
+                            aria-label={`Placa de la persona ${idx + 1}`}
+                            placeholder="Sin placa"
+                            value={item.placa ?? ""}
+                            disabled={saving}
+                            onChange={(event) =>
+                              flow.actualizarInvitado(
+                                item.key,
+                                "placa",
+                                event.target.value,
+                              )
+                            }
+                          />
+                        </div>
                       </div>
 
                       <div className={styles.fieldWrap}>
                         <span className={styles.fieldLabel}>
-                          Placa (opcional)
+                          Nota (opcional)
                         </span>
                         <input
                           type="text"
                           className={styles.fieldInput}
-                          aria-label={`Placa del invitado ${idx + 1}`}
-                          placeholder="Sin placa"
-                          value={item.placa ?? ""}
+                          aria-label={`Nota de la persona ${idx + 1}`}
+                          maxLength={INVITADO_NOTA_MAX}
+                          placeholder={
+                            esProveedor
+                              ? "Empresa, servicio u observación"
+                              : "Observación o nota"
+                          }
+                          value={item.nota ?? ""}
                           disabled={saving}
                           onChange={(event) =>
                             flow.actualizarInvitado(
                               item.key,
-                              "placa",
+                              "nota",
                               event.target.value,
                             )
                           }
                         />
                       </div>
                     </div>
-                  </div>
 
-                  {tieneDuda && item.motivo_duda && (
-                    <p className={styles.doubtReason}>
-                      <AlertCircle size={13} aria-hidden />
-                      {item.motivo_duda}
-                    </p>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+                    {tieneDuda && item.motivo_duda && (
+                      <p className={styles.doubtReason}>
+                        <AlertCircle size={13} aria-hidden />
+                        {item.motivo_duda}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
 
-          <div className={styles.extraActions}>
-            <button
-              type="button"
-              className={styles.extraBtn}
+          <section
+            className={styles.scanMoreCard}
+            aria-labelledby="scan-more-heading"
+          >
+            <div className={styles.scanMoreHead}>
+              <h2 id="scan-more-heading">
+                Agregar más {tipoEscaneoPlural} a{" "}
+                <span className={styles.headingEventName}>
+                  {flow.nombreEvento}
+                </span>
+              </h2>
+              <p>
+                Elige si vas a sumar invitados o proveedores para este mismo
+                evento.
+              </p>
+            </div>
+
+            <TipoEscaneoSelector
+              value={flow.tipoEscaneo}
               disabled={saving}
-              onClick={() => abrirGaleria(true)}
-            >
-              <Images size={17} aria-hidden />
-              Más imágenes
-            </button>
-            <button
-              type="button"
-              className={styles.extraBtn}
-              disabled={saving}
-              onClick={() => abrirCamara(true)}
-            >
-              <Camera size={17} aria-hidden />
-              Otra foto
-            </button>
-            <button
-              type="button"
-              className={`${styles.extraBtn} ${styles.extraBtnFull}`}
-              disabled={saving}
-              onClick={() => abrirPdf(true)}
-            >
-              <FileText size={17} aria-hidden />
-              Subir documento PDF
-            </button>
-          </div>
-          <div className={styles.actions}>
+              onChange={flow.setTipoEscaneo}
+            />
+
+            <div className={styles.extraActions}>
+              <button
+                type="button"
+                className={styles.extraBtn}
+                disabled={saving}
+                onClick={() => abrirGaleria(true)}
+              >
+                <Images size={17} aria-hidden />
+                Más imágenes
+              </button>
+              <button
+                type="button"
+                className={styles.extraBtn}
+                disabled={saving}
+                onClick={() => abrirCamara(true)}
+              >
+                <Camera size={17} aria-hidden />
+                Otra foto
+              </button>
+              <button
+                type="button"
+                className={`${styles.extraBtn} ${styles.extraBtnFull}`}
+                disabled={saving}
+                onClick={() => abrirPdf(true)}
+              >
+                <FileText size={17} aria-hidden />
+                Subir PDF de {tipoEscaneoPlural}
+              </button>
+            </div>
+
             <button
               type="button"
               className={styles.ghost}
               disabled={saving}
-              onClick={flow.agregarFilaManual}
+              onClick={() => {
+                if (
+                  filtroEfectivo === "dudas" ||
+                  (filtroEfectivo === "invitados" &&
+                    flow.tipoEscaneo === "Proveedor") ||
+                  (filtroEfectivo === "proveedores" &&
+                    flow.tipoEscaneo === "Invitado")
+                ) {
+                  setFiltroLista("todos");
+                }
+                flow.agregarFilaManual();
+              }}
             >
               <Plus size={18} aria-hidden />
-              Agregar fila manual
+              Agregar {tipoEscaneoSingular} manual
             </button>
-          </div>
+          </section>
 
           <div className={styles.bar}>
-            {dudasCount > 0 && (
+            {flow.duplicados.length > 0 && (
+              <p className={styles.barDupHint}>
+                Resuelve {flow.duplicados.length}{" "}
+                {flow.duplicados.length === 1
+                  ? "dato repetido"
+                  : "datos repetidos"}{" "}
+                antes de subir la lista.
+              </p>
+            )}
+            {dudasCount > 0 && flow.duplicados.length === 0 && (
               <p className={styles.barHint}>
                 Hay {dudasCount}{" "}
                 {dudasCount === 1
@@ -914,23 +1441,38 @@ export function AgregarEventoScreen({
             <button
               type="button"
               className={styles.primary}
-              disabled={saving || validosCount === 0 || !flow.online}
-              onClick={() => void flow.subir()}
+              disabled={
+                saving ||
+                flow.cargandoExistentes ||
+                validosCount === 0 ||
+                !flow.online
+              }
+              onClick={() => void handleSubir()}
             >
               {saving ? (
                 <>
                   <LoaderCircle size={20} className={styles.spin} aria-hidden />
-                  Subiendo invitados…
+                  Subiendo lista…
+                </>
+              ) : flow.cargandoExistentes ? (
+                <>
+                  <LoaderCircle size={20} className={styles.spin} aria-hidden />
+                  Verificando evento…
                 </>
               ) : !flow.online ? (
                 "Sin conexión"
+              ) : flow.duplicados.length > 0 ? (
+                <>
+                  <Copy size={19} aria-hidden />
+                  Resolver {duplicadoCount(flow.duplicados.length)} para subir
+                </>
               ) : validosCount > 0 ? (
                 <>
                   <Upload size={19} aria-hidden />
-                  Subir {invitadoCount(validosCount)}
+                  Subir {personaCount(validosCount)}
                 </>
               ) : (
-                "Agrega al menos un invitado"
+                "Agrega al menos una persona"
               )}
             </button>
           </div>
@@ -942,9 +1484,16 @@ export function AgregarEventoScreen({
           <span className={styles.doneMark} aria-hidden>
             <Check size={42} strokeWidth={2.4} />
           </span>
-          <h2>Evento guardado</h2>
+          <h2>
+            {flow.eventoExistente ? "Lista actualizada" : "Evento guardado"}
+          </h2>
           <p>
-            {flow.nombreEvento} · {invitadoCount(flow.guardados)}
+            {flow.nombreEvento}
+            {flow.guardados > 0 && flow.actualizados > 0
+              ? ` · ${flow.guardados} nuevos · ${flow.actualizados} actualizados`
+              : flow.actualizados > 0
+                ? ` · ${flow.actualizados} ${flow.actualizados === 1 ? "registro actualizado" : "registros actualizados"}`
+                : ` · ${personaCount(totalProcesadosGuardado)}`}
           </p>
           <div className={styles.actions}>
             {onOpenEventos ? (
@@ -952,6 +1501,7 @@ export function AgregarEventoScreen({
                 type="button"
                 className={styles.primary}
                 onClick={() => {
+                  resetUiLocal();
                   flow.reiniciar();
                   onOpenEventos();
                 }}
@@ -966,7 +1516,21 @@ export function AgregarEventoScreen({
             <button
               type="button"
               className={styles.secondary}
-              onClick={flow.reiniciar}
+              onClick={() => {
+                resetUiLocal();
+                flow.agregarMasAlEventoActual();
+              }}
+            >
+              <ScanText size={19} aria-hidden />
+              Agregar más a este evento
+            </button>
+            <button
+              type="button"
+              className={styles.ghost}
+              onClick={() => {
+                resetUiLocal();
+                flow.reiniciar();
+              }}
             >
               Agregar otro evento
             </button>
@@ -975,12 +1539,129 @@ export function AgregarEventoScreen({
       )}
 
       <BottomSheet
-        open={confirmarDescarte}
+        open={duplicadosSheetOpen}
+        onClose={cerrarDuplicadosSheet}
+        title="Datos repetidos"
+        swipeToClose
+      >
+        <div className={styles.dupSheet}>
+          <p className={styles.dupSheetIntro}>
+            Encontramos{" "}
+            <strong>
+              {flow.duplicados.length}{" "}
+              {flow.duplicados.length === 1
+                ? "dato repetido"
+                : "datos repetidos"}
+            </strong>
+            . Toca el dato que deseas dejar en cada caso.
+          </p>
+
+          <div className={styles.dupGroupList}>
+            {flow.duplicados.map((grupo, groupIdx) => (
+              <section key={grupo.id} className={styles.dupGroup}>
+                <div className={styles.dupGroupHead}>
+                  <span className={styles.dupReasonBadge}>
+                    {motivoDuplicadoTexto(grupo.motivo)}
+                  </span>
+                  {flow.duplicados.length > 1 && (
+                    <span className={styles.dupGroupStep}>
+                      {groupIdx + 1} de {flow.duplicados.length}
+                    </span>
+                  )}
+                </div>
+
+                <div className={styles.dupCandidateList}>
+                  {grupo.candidatos.map((candidato) => {
+                    const esExistente = candidato.origen === "existente";
+                    const esProveedor = candidato.tipo === "Proveedor";
+                    const horaTxt = formatoHoraIngreso(candidato.hora_ingreso);
+                    return (
+                      <button
+                        key={candidato.uid}
+                        type="button"
+                        className={styles.dupCandidateBtn}
+                        data-origin={esExistente ? "existente" : "nuevo"}
+                        onClick={() =>
+                          handleResolverDuplicado(grupo.id, candidato.uid)
+                        }
+                      >
+                        <div className={styles.dupCandidateBadges}>
+                          <span
+                            className={styles.dupOriginBadge}
+                            data-origin={esExistente ? "existente" : "nuevo"}
+                          >
+                            {esExistente
+                              ? "Ya guardado en el evento"
+                              : "Nuevo escaneo"}
+                          </span>
+                          <span
+                            className={styles.dupTipoBadge}
+                            data-tipo={esProveedor ? "proveedor" : "invitado"}
+                          >
+                            {candidato.tipo}
+                          </span>
+                        </div>
+
+                        <strong className={styles.dupCandidateName}>
+                          {candidato.nombre_invitado}
+                        </strong>
+
+                        <div className={styles.dupCandidateMeta}>
+                          <span>
+                            Cédula: {candidato.id_invitado || "Sin cédula"}
+                          </span>
+                          {candidato.placa && (
+                            <span>Placa: {candidato.placa}</span>
+                          )}
+                          {candidato.nota && (
+                            <span className={styles.dupCandidateNote}>
+                              Nota: {candidato.nota}
+                            </span>
+                          )}
+                          {esExistente && candidato.yaIngreso && (
+                            <span className={styles.dupCheckinMeta}>
+                              <Check size={12} aria-hidden />
+                              Ya ingresó
+                              {horaTxt ? ` · ${horaTxt}` : ""}
+                              {candidato.ingreso_por
+                                ? ` · ${candidato.ingreso_por}`
+                                : ""}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className={styles.dupCandidateFoot}>
+                          <span className={styles.dupKeepCta}>
+                            <Check size={15} aria-hidden />
+                            Dejar este dato
+                          </span>
+                          {esExistente ? (
+                            <span className={styles.dupKeepHint}>
+                              Mantiene el registro guardado
+                            </span>
+                          ) : grupo.tieneExistente ? (
+                            <span className={styles.dupKeepHint}>
+                              Actualiza el registro guardado
+                            </span>
+                          ) : null}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
+        </div>
+      </BottomSheet>
+
+      <BottomSheet
+        open={confirmarDescarteOpen}
         onClose={() => setConfirmarDescarte(false)}
         title="Descartar lista"
       >
         <div className="admin-confirm">
-          <h3>¿Descartar {invitadoCount(flow.invitados.length)} sin subir?</h3>
+          <h3>¿Descartar {personaCount(flow.invitados.length)} sin subir?</h3>
           <p className="pantalla-status">
             Los datos extraídos todavía no se han subido a la base de datos.
           </p>
@@ -996,7 +1677,7 @@ export function AgregarEventoScreen({
               type="button"
               className="admin-danger-solid"
               onClick={() => {
-                setConfirmarDescarte(false);
+                resetUiLocal();
                 flow.reiniciar();
               }}
             >
@@ -1023,7 +1704,7 @@ export function AgregarEventoScreen({
               </div>
               <p>
                 {fechaTexto(eventoAEliminar.fecha_evento)} ·{" "}
-                {invitadoCount(eventoAEliminar.total)}
+                {personaCount(eventoAEliminar.total)}
                 {eventoAEliminar.asistieron > 0
                   ? ` (${eventoAEliminar.asistieron} ya ingresaron)`
                   : ""}
@@ -1031,8 +1712,8 @@ export function AgregarEventoScreen({
             </div>
 
             <p className={styles.deleteCopy}>
-              Esta acción eliminará el evento y toda su lista de invitados de
-              forma permanente. No se puede deshacer.
+              Esta acción eliminará el evento y toda su lista de invitados y
+              proveedores de forma permanente. No se puede deshacer.
             </p>
 
             {eliminarError && (

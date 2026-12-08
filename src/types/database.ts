@@ -11,6 +11,8 @@ export type EventoInvitadoRow = {
   nombre_invitado: string;
   id_invitado: string | null;
   placa: string | null;
+  tipo: "Invitado" | "Proveedor";
+  nota: string | null;
   nombre_evento: string;
   fecha_evento: string;
   hora_ingreso: string | null;
@@ -24,6 +26,8 @@ export type EventoInvitadoInsert = {
   nombre_invitado: string;
   id_invitado?: string | null;
   placa?: string | null;
+  tipo?: "Invitado" | "Proveedor";
+  nota?: string | null;
   nombre_evento: string;
   fecha_evento: string;
   hora_ingreso?: string | null;
