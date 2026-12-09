@@ -1,28 +1,18 @@
 import { NextResponse } from "next/server";
 import { getSesionUsuario } from "@/lib/auth/session";
 import { puedeEditarImagen } from "@/lib/editar-imagen";
-import type { ChromaFondo } from "@/lib/quitar-fondo";
 
 export const maxDuration = 120;
 
-const MODEL = "gemini-nano-banana-2.1";
+const MODEL = "gemini-nano-banana-3";
 const RESPALDO_MODEL = "gpt-image-2.5-flare";
 const GEMINI_MAX_MS = 75_000;
 const RESPALDO_MAX_MS = 40_000;
 const MAX_IMAGE_BYTES = 4_000_000;
 const NO_STORE = { "Cache-Control": "private, no-store" };
 
-const PROMPT_RESPALDO =
-  "Elimina por completo el fondo de esta imagen y déjalo transparente. Conserva intactos y sin ningún cambio al sujeto (personas, personajes y objetos que sostienen) y todas las letras y textos, incluyendo sus contornos, colores, tipografía, posición y tamaño. No agregues, quites ni redibujes nada más; solo retira el fondo.";
-
-function promptGemini(chroma: ChromaFondo) {
-  const fondo =
-    chroma === "magenta"
-      ? "un fondo magenta puro completamente plano, sólido y uniforme (#FF00FF), sin sombras, sin degradados, sin texturas, sin cuadrícula y sin reflejos magenta sobre el sujeto"
-      : "un fondo verde chroma key completamente plano, sólido y uniforme (#00FF00), sin sombras, sin degradados, sin texturas, sin cuadrícula y sin reflejos verdes sobre el sujeto";
-  const hex = chroma === "magenta" ? "#FF00FF" : "#00FF00";
-  return `Elimina por completo el fondo de esta imagen y reemplázalo ÚNICAMENTE por ${fondo}. Conserva intactos y sin ningún cambio al sujeto (personas, personajes y objetos que sostienen) y todas las letras y textos, incluyendo sus contornos, colores, tipografía, posición, proporciones y tamaño exacto. No agregues, quites ni redibujes nada más; solo cambia el fondo a ${hex} sólido.`;
-}
+const PROMPT =
+  "Elimina por completo el fondo de esta imagen y déjalo transparente. Conserva intactos y sin ningún cambio al sujeto (personas, personajes y objetos que sostienen) y todas las letras y textos, incluyendo sus contornos, colores, tipografía, posición, proporciones y tamaño exacto. No agregues, quites ni redibujes nada más; solo retira el fondo.";
 
 function fail(error: string, status: number) {
   return NextResponse.json({ error }, { status, headers: NO_STORE });
@@ -91,7 +81,6 @@ async function editarConGemini(
   apiKey: string,
   imageBase64: string,
   mimeType: string,
-  chroma: ChromaFondo,
 ) {
   const response = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
@@ -104,14 +93,14 @@ async function editarConGemini(
           {
             role: "user",
             parts: [
-              { text: promptGemini(chroma) },
+              { text: PROMPT },
               { inlineData: { data: imageBase64, mimeType } },
             ],
           },
         ],
         generationConfig: {
           responseModalities: ["IMAGE"],
-          imageConfig: { imageSize: "1K" },
+          imageConfig: { imageSize: "1K", background: "TRANSPARENT" },
           thinkingConfig: { thinkingLevel: "MEDIUM" },
         },
       }),
@@ -128,7 +117,7 @@ async function editarConRespaldo(
 ) {
   const form = new FormData();
   form.append("model", RESPALDO_MODEL);
-  form.append("prompt", PROMPT_RESPALDO);
+  form.append("prompt", PROMPT);
   form.append("image", new Blob([bytes], { type: mimeType }), `imagen.${mimeType.split("/")[1]}`);
   form.append("quality", "low");
   form.append("size", "auto");
@@ -167,10 +156,6 @@ export async function POST(request: Request) {
   const declared = Number(request.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > MAX_IMAGE_BYTES) return fail("La imagen es demasiado grande.", 413);
 
-  const chroma: ChromaFondo = request.headers.get("x-chroma-fondo")?.trim().toLowerCase() === "magenta"
-    ? "magenta"
-    : "green";
-
   let bytes: ArrayBuffer;
   try {
     bytes = await request.arrayBuffer();
@@ -187,14 +172,13 @@ export async function POST(request: Request) {
   if (apiKey) {
     try {
       const imageBase64 = Buffer.from(bytes).toString("base64");
-      const resultado = await editarConGemini(apiKey, imageBase64, mimeType, chroma);
+      const resultado = await editarConGemini(apiKey, imageBase64, mimeType);
       if (resultado) {
         return new Response(Buffer.from(resultado.data, "base64"), {
           headers: {
             ...NO_STORE,
             "Content-Type": resultado.mimeType,
-            "X-Fondo-Recorte": "chroma",
-            "X-Chroma-Fondo": chroma,
+            "X-Fondo-Recorte": "transparente",
           },
         });
       }

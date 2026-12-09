@@ -12,13 +12,16 @@ const { version } = JSON.parse(await readFile(resolve(ortRoot, "package.json"), 
 const wasmName = `ort-${version}.wasm`;
 const gpuWasmName = `ort-gpu-${version}.wasm`;
 
+const modelName = "articulos-v13.onnx";
+
 await mkdir(output, { recursive: true });
 for (const name of await readdir(output)) {
   if (/^ort-.*\.wasm$/.test(name) && name !== wasmName && name !== gpuWasmName) await rm(resolve(output, name));
+  if (/^articulos-v\d+\.onnx$/.test(name) && name !== modelName) await rm(resolve(output, name));
 }
 await copyFile(wasm, resolve(output, wasmName));
 await copyFile(gpuWasm, resolve(output, gpuWasmName));
-await copyFile(resolve("models/articulos-v12.onnx"), resolve(output, "articulos-v12.onnx"));
+await copyFile(resolve("models", modelName), resolve(output, modelName));
 
 const common = {
   entryPoints: ["src/workers/articulos-detector.ts"],

@@ -5,13 +5,10 @@ import { ArrowLeft, ArrowRight, Camera, Download, Eraser, Images, LoaderCircle, 
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { SegmentIndicator } from "@/components/ui/segment-indicator";
 import {
-  elegirChroma,
-  quitarFondoChroma,
   quitarFondoLocal,
   TOLERANCIA_INICIAL,
   TOLERANCIA_MAX,
   TOLERANCIA_MIN,
-  type ChromaFondo,
 } from "@/lib/quitar-fondo";
 import { revisionPhotoDimensions } from "@/lib/revision-photo-format";
 import { useOnline } from "@/lib/use-online";
@@ -37,19 +34,6 @@ async function cargarImagen(file: Blob) {
   } finally {
     URL.revokeObjectURL(source);
   }
-}
-
-async function convertirChromaATransparente(blob: Blob, chroma: ChromaFondo) {
-  const image = await cargarImagen(blob);
-  const canvas = document.createElement("canvas");
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new Error("canvas");
-  context.drawImage(image, 0, 0);
-  const data = context.getImageData(0, 0, canvas.width, canvas.height);
-  context.putImageData(quitarFondoChroma(data, chroma), 0, 0);
-  return aBlob(canvas, "image/png");
 }
 
 function lienzo(image: HTMLImageElement, maxSide: number, relleno?: string) {
@@ -212,11 +196,10 @@ export function EditarImagenScreen({ onBack }: { onBack: () => void }) {
     setVista("ia"); setFaseIa("procesando"); setErrorIa("");
     try {
       if (!navigator.onLine) { fallo("Sin conexión. Conéctate para usar la edición con IA."); return; }
-      const chroma = fuente.current ? elegirChroma(fuente.current) : "green";
       const body = await aBlob(lienzo(image, IA_MAX_SIDE, "#ffffff").canvas, "image/jpeg", 0.9);
       const response = await fetch("/api/imagenes/quitar-fondo", {
         method: "POST",
-        headers: { "Content-Type": "image/jpeg", "X-Chroma-Fondo": chroma },
+        headers: { "Content-Type": "image/jpeg" },
         body,
         signal: controller.signal,
       });
@@ -226,14 +209,7 @@ export function EditarImagenScreen({ onBack }: { onBack: () => void }) {
         fallo(typeof data?.error === "string" && data.error ? data.error : "No se pudo editar la imagen. Inténtalo de nuevo.");
         return;
       }
-      const rawBlob = await response.blob();
-      if (ticket.current !== id) return;
-      const recorte = response.headers.get("x-fondo-recorte");
-      const chromaRespuesta: ChromaFondo =
-        response.headers.get("x-chroma-fondo") === "magenta" ? "magenta" : chroma;
-      const blob = recorte === "chroma"
-        ? await convertirChromaATransparente(rawBlob, chromaRespuesta)
-        : rawBlob;
+      const blob = await response.blob();
       if (ticket.current !== id) return;
       const url = crearUrl(blob);
       setIa({ url, blob });

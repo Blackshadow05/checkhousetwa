@@ -82,4 +82,4 @@ next-env.d.ts
 /components.json
 /assets/
 /models/*
-!/models/articulos-v12.onnx
+!/models/articulos-v13.onnx

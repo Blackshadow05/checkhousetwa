@@ -76,6 +76,7 @@ const REALTIME_DEBOUNCE_MS = 750;
 const REALTIME_RETRY_MS = 20_000;
 const IDB_SNAPSHOT_DEBOUNCE_MS = 350;
 const TOAST_DURATION_MS = 5_000;
+const MOSTRAR_FILTRO_TIPO = false;
 
 type SavedConfig = {
   nombreEvento: string;
@@ -1256,7 +1257,9 @@ export function EventosScreen({
     setNuevoNombre(prefill.nombre);
     setNuevoId(prefill.id);
     setNuevoPlaca(prefill.placa);
-    setNuevoTipo(filtroTipo === "Proveedor" ? "Proveedor" : "Invitado");
+    setNuevoTipo(
+      MOSTRAR_FILTRO_TIPO && filtroTipo === "Proveedor" ? "Proveedor" : "Invitado",
+    );
     setNuevoNota("");
     setDuplicadoWalkIn(null);
     setResolviendoDuplicadoId(null);
@@ -1821,25 +1824,35 @@ export function EventosScreen({
   };
 
   const totalInvitados = invitadosActivos.length;
-  const { asistieronCount, soloInvitadosCount, soloProveedoresCount } = useMemo(() => {
-    let asistieron = 0;
+  const {
+    soloInvitadosCount,
+    soloInvitadosAsistieronCount,
+    soloProveedoresCount,
+  } = useMemo(() => {
     let inv = 0;
+    let invAsistieron = 0;
     let prov = 0;
     for (const item of invitadosActivos) {
-      if (invitadoAsistio(item)) asistieron += 1;
-      if (tipoInvitadoEfectivo(item.tipo) === "Proveedor") prov += 1;
-      else inv += 1;
+      if (tipoInvitadoEfectivo(item.tipo) === "Proveedor") {
+        prov += 1;
+      } else {
+        inv += 1;
+        if (invitadoAsistio(item)) invAsistieron += 1;
+      }
     }
     return {
-      asistieronCount: asistieron,
       soloInvitadosCount: inv,
+      soloInvitadosAsistieronCount: invAsistieron,
       soloProveedoresCount: prov,
     };
   }, [invitadosActivos]);
-  const progreso = totalInvitados
-    ? Math.round((asistieronCount / totalInvitados) * 100)
+  const soloInvitadosPendientesCount =
+    soloInvitadosCount - soloInvitadosAsistieronCount;
+  const progreso = soloInvitadosCount
+    ? Math.round((soloInvitadosAsistieronCount / soloInvitadosCount) * 100)
     : 0;
 
+  const filtroTipoActivo: FiltroTipo = MOSTRAR_FILTRO_TIPO ? filtroTipo : "todos";
   const {
     invitadosFiltradosPorTipo,
     tipoTotalCount,
@@ -1847,10 +1860,10 @@ export function EventosScreen({
     tipoPendientesCount,
   } = useMemo(() => {
     const lista =
-      filtroTipo === "todos"
+      filtroTipoActivo === "todos"
         ? invitadosActivos
         : invitadosActivos.filter(
-            (item) => tipoInvitadoEfectivo(item.tipo) === filtroTipo,
+            (item) => tipoInvitadoEfectivo(item.tipo) === filtroTipoActivo,
           );
     let asist = 0;
     for (const item of lista) {
@@ -1862,7 +1875,16 @@ export function EventosScreen({
       tipoAsistieronCount: asist,
       tipoPendientesCount: lista.length - asist,
     };
-  }, [invitadosActivos, filtroTipo]);
+  }, [invitadosActivos, filtroTipoActivo]);
+  const estadoTodosCount = MOSTRAR_FILTRO_TIPO
+    ? tipoTotalCount
+    : soloInvitadosCount;
+  const estadoPendientesCount = MOSTRAR_FILTRO_TIPO
+    ? tipoPendientesCount
+    : soloInvitadosPendientesCount;
+  const estadoIngresaronCount = MOSTRAR_FILTRO_TIPO
+    ? tipoAsistieronCount
+    : soloInvitadosAsistieronCount;
 
   const busquedaLimpia = busqueda.trim();
   const hayBusqueda = busquedaLimpia.length > 0;
@@ -2149,9 +2171,9 @@ export function EventosScreen({
               <div className={styles.progressMeta}>
                 <span>
                   <strong className={styles.progressCount}>
-                    {asistieronCount}
+                    {soloInvitadosAsistieronCount}
                   </strong>{" "}
-                  / {totalInvitados} ingresaron
+                  / {soloInvitadosCount} ingresaron
                 </span>
                 <span className={styles.progressRight}>
                   {hayBusqueda
@@ -2163,8 +2185,8 @@ export function EventosScreen({
               </div>
               <progress
                 className={styles.progressBar}
-                value={asistieronCount}
-                max={Math.max(1, totalInvitados)}
+                value={soloInvitadosAsistieronCount}
+                max={Math.max(1, soloInvitadosCount)}
                 aria-label="Progreso de asistencia"
               />
             </div>
@@ -2229,7 +2251,7 @@ export function EventosScreen({
             </div>
           </div>
 
-          {hayBusqueda && filtroTipo !== "todos" && (
+          {MOSTRAR_FILTRO_TIPO && hayBusqueda && filtroTipoActivo !== "todos" && (
             <p className={styles.searchScopeHint} role="status">
               <Search size={12} aria-hidden />
               <span>Buscando en invitados y proveedores</span>
@@ -2252,7 +2274,7 @@ export function EventosScreen({
                   onClick={() => setFiltro("todos")}
                 >
                   <span>Todos</span>
-                  <span className={styles.segmentCount}>{tipoTotalCount}</span>
+                  <span className={styles.segmentCount}>{estadoTodosCount}</span>
                 </button>
                 <button
                   type="button"
@@ -2261,7 +2283,7 @@ export function EventosScreen({
                   onClick={() => setFiltro("pendientes")}
                 >
                   <span>Pendientes</span>
-                  <span className={styles.segmentCount}>{tipoPendientesCount}</span>
+                  <span className={styles.segmentCount}>{estadoPendientesCount}</span>
                 </button>
                 <button
                   type="button"
@@ -2270,44 +2292,46 @@ export function EventosScreen({
                   onClick={() => setFiltro("ingresaron")}
                 >
                   <span>Ingresaron</span>
-                  <span className={styles.segmentCount}>{tipoAsistieronCount}</span>
+                  <span className={styles.segmentCount}>{estadoIngresaronCount}</span>
                 </button>
               </div>
 
-              <div
-                className={styles.tipoFilterRow}
-                role="group"
-                aria-label="Filtrar por tipo"
-              >
-                <button
-                  type="button"
-                  className={styles.tipoFilterBtn}
-                  aria-pressed={filtroTipo === "todos"}
-                  onClick={() => setFiltroTipo("todos")}
+              {MOSTRAR_FILTRO_TIPO && (
+                <div
+                  className={styles.tipoFilterRow}
+                  role="group"
+                  aria-label="Filtrar por tipo"
                 >
-                  <span>Todos</span>
-                  <span className={styles.tipoFilterCount}>{totalInvitados}</span>
-                </button>
-                <button
-                  type="button"
-                  className={styles.tipoFilterBtn}
-                  aria-pressed={filtroTipo === "Invitado"}
-                  onClick={() => setFiltroTipo("Invitado")}
-                >
-                  <span>Invitados</span>
-                  <span className={styles.tipoFilterCount}>{soloInvitadosCount}</span>
-                </button>
-                <button
-                  type="button"
-                  className={styles.tipoFilterBtn}
-                  data-tipo="Proveedor"
-                  aria-pressed={filtroTipo === "Proveedor"}
-                  onClick={() => setFiltroTipo("Proveedor")}
-                >
-                  <span>Proveedores</span>
-                  <span className={styles.tipoFilterCount}>{soloProveedoresCount}</span>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    className={styles.tipoFilterBtn}
+                    aria-pressed={filtroTipo === "todos"}
+                    onClick={() => setFiltroTipo("todos")}
+                  >
+                    <span>Todos</span>
+                    <span className={styles.tipoFilterCount}>{totalInvitados}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.tipoFilterBtn}
+                    aria-pressed={filtroTipo === "Invitado"}
+                    onClick={() => setFiltroTipo("Invitado")}
+                  >
+                    <span>Invitados</span>
+                    <span className={styles.tipoFilterCount}>{soloInvitadosCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.tipoFilterBtn}
+                    data-tipo="Proveedor"
+                    aria-pressed={filtroTipo === "Proveedor"}
+                    onClick={() => setFiltroTipo("Proveedor")}
+                  >
+                    <span>Proveedores</span>
+                    <span className={styles.tipoFilterCount}>{soloProveedoresCount}</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -2362,14 +2386,14 @@ export function EventosScreen({
               <h2>
                 {hayBusqueda
                   ? "Sin coincidencias"
-                  : tipoTotalCount === 0 && filtroTipo !== "todos"
-                    ? filtroTipo === "Proveedor"
+                  : tipoTotalCount === 0 && filtroTipoActivo !== "todos"
+                    ? filtroTipoActivo === "Proveedor"
                       ? "Sin proveedores registrados"
                       : "Sin invitados registrados"
                     : filtro === "pendientes"
-                      ? filtroTipo === "Proveedor"
+                      ? filtroTipoActivo === "Proveedor"
                         ? "Todos los proveedores ingresaron"
-                        : filtroTipo === "Invitado"
+                        : filtroTipoActivo === "Invitado"
                           ? "Todos los invitados ingresaron"
                           : "Todos ingresaron"
                       : "Aún no hay ingresos"}
@@ -2377,8 +2401,8 @@ export function EventosScreen({
               <p>
                 {hayBusqueda
                   ? `No encontramos «${busquedaLimpia}» en invitados ni proveedores de este evento.`
-                  : tipoTotalCount === 0 && filtroTipo !== "todos"
-                    ? filtroTipo === "Proveedor"
+                  : tipoTotalCount === 0 && filtroTipoActivo !== "todos"
+                    ? filtroTipoActivo === "Proveedor"
                       ? "Este evento todavía no tiene proveedores en la lista."
                       : "Este evento todavía no tiene invitados en la lista."
                     : filtro === "pendientes"
@@ -2407,7 +2431,7 @@ export function EventosScreen({
                       Limpiar búsqueda
                     </button>
                   </>
-                ) : tipoTotalCount === 0 && filtroTipo !== "todos" ? (
+                ) : tipoTotalCount === 0 && filtroTipoActivo !== "todos" ? (
                   <>
                     <button
                       type="button"
@@ -2415,7 +2439,7 @@ export function EventosScreen({
                       onClick={() => abrirNuevoInvitado()}
                     >
                       <UserPlus size={18} aria-hidden />
-                      {filtroTipo === "Proveedor"
+                      {filtroTipoActivo === "Proveedor"
                         ? "Agregar proveedor"
                         : "Agregar invitado"}
                     </button>
@@ -2436,7 +2460,9 @@ export function EventosScreen({
                     className={styles.secondaryBtn}
                     onClick={() => setFiltro("todos")}
                   >
-                    Ver todos ({tipoTotalCount})
+                    {estadoTodosCount > 0
+                      ? `Ver todos (${estadoTodosCount})`
+                      : "Ver todos"}
                   </button>
                 )}
               </div>
