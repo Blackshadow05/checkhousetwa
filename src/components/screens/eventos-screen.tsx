@@ -2417,7 +2417,7 @@ export function EventosScreen({
               {searchMode && !hayBusqueda && totalInvitados > 0 ? (
                 <p className={styles.searchHint}>
                   <Search size={16} aria-hidden />
-                  Escribe nombre, cédula, placa o nota. Se busca en toda la lista.
+                  Escribe nombre, cédula, placa o nota.
                 </p>
               ) : (
                   (loadingInvitados || esperandoPrimerCargaEvento) &&
