@@ -2025,6 +2025,7 @@ export function EventosScreen({
         key={invitado.id}
         className={styles.guestRow}
         data-checked={asistio ? "true" : undefined}
+        data-preserve-keyboard={searchMode ? "" : undefined}
       >
         <button
           type="button"
