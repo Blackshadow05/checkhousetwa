@@ -26,31 +26,43 @@ function FieldError({ name, errors }: { name: keyof RevisionFormErrors; errors: 
   return errors[name] ? <p className="revision-field-error" id={`error-${name}`}>{errors[name]}</p> : null;
 }
 
-function ChoiceField({ name, label, options, value, onChange, errors, numeric = false, plain = false, disabledOptions, badge, hint }: {
+function ChoiceField({ name, label, options, value, onChange, errors, numeric = false, plain = false, inline = false, disabledOptions, badge, hint }: {
   name: keyof RevisionFormValues; label: string; options: readonly string[]; value: string;
   onChange: (name: keyof RevisionFormValues, value: string) => void; errors: RevisionFormErrors;
-  numeric?: boolean; plain?: boolean; disabledOptions?: ReadonlySet<string>; badge?: ReactNode; hint?: ReactNode;
+  numeric?: boolean; plain?: boolean; inline?: boolean; disabledOptions?: ReadonlySet<string>; badge?: ReactNode; hint?: ReactNode;
 }) {
   const selected = numeric && /^\d+$/.test(value) ? String(Number(value)) : value;
   const choicesClassName = [
     "revision-choices",
     numeric ? "revision-number-choices" : "",
     name === "caja_fuerte" ? "revision-caja-fuerte-choices" : "",
+    name === "puertas_ventanas" ? "revision-puertas-choices" : "",
   ].filter(Boolean).join(" ");
+  const choices = (
+    <div className={choicesClassName}>
+      {options.map((option) => (
+        <label key={option} className={selected === option ? "is-selected" : ""}>
+          <input type="radio" name={name} value={option} checked={selected === option} disabled={disabledOptions?.has(option)}
+            onChange={() => onChange(name, option)} aria-describedby={errors[name] ? `error-${name}` : undefined} />
+          <span>{numeric ? option : plain ? option : option === "Si" ? "Sí" : statusAppearance(option).label}</span>
+          {!numeric && selected === option && <Check size={14} aria-hidden="true" />}
+        </label>
+      ))}
+    </div>
+  );
   return (
-    <fieldset className="revision-choice-field" data-invalid={Boolean(errors[name])} aria-describedby={errors[name] ? `error-${name}` : undefined}>
-      <legend className={badge ? recognitionStyles.legendRow : undefined}>{badge ? <span className={recognitionStyles.legend}><span>{label}</span>{badge}</span> : label}</legend>
-      {hint ? <p className={recognitionStyles.choiceHint}>{hint}</p> : null}
-      <div className={choicesClassName}>
-        {options.map((option) => (
-          <label key={option} className={selected === option ? "is-selected" : ""}>
-            <input type="radio" name={name} value={option} checked={selected === option} disabled={disabledOptions?.has(option)}
-              onChange={() => onChange(name, option)} aria-describedby={errors[name] ? `error-${name}` : undefined} />
-            <span>{numeric ? option : plain ? option : option === "Si" ? "Sí" : statusAppearance(option).label}</span>
-            {!numeric && selected === option && <Check size={14} aria-hidden="true" />}
-          </label>
-        ))}
-      </div>
+    <fieldset className="revision-choice-field" data-inline={inline || undefined} data-invalid={Boolean(errors[name])} aria-describedby={errors[name] ? `error-${name}` : undefined}>
+      {inline ? <>
+        <legend className="sr-only">{label}</legend>
+        <div className="revision-choice-row">
+          <span className="revision-choice-label" aria-hidden="true">{label}</span>
+          {choices}
+        </div>
+      </> : <>
+        <legend className={badge ? recognitionStyles.legendRow : undefined}>{badge ? <span className={recognitionStyles.legend}><span>{label}</span>{badge}</span> : label}</legend>
+        {hint ? <p className={recognitionStyles.choiceHint}>{hint}</p> : null}
+        {choices}
+      </>}
       <FieldError name={name} errors={errors} />
     </fieldset>
   );
@@ -94,8 +106,8 @@ const FORM_INVENTORY_GROUPS = [
     { key: "sombrero", label: "Sombrero" },
     { key: "bolso_yute", label: "Bolso de yute" },
     { key: "cola_caballo", label: "Cola de caballo" },
+    { key: "camas_ordenadas", label: "Camas ordenadas" },
   ],
-  [{ key: "camas_ordenadas", label: "Camas ordenadas" }],
 ] as const satisfies ReadonlyArray<ReadonlyArray<{ key: InventoryKey; label: string }>>;
 
 const FORM_FIELD_BY_KEY = new Map<InventoryKey, { key: InventoryKey; label: string }>(
@@ -538,8 +550,8 @@ export function RevisionFormScreen({ open, mode = "manual", reviewer, onClose, o
 
   const quantity = (field: { key: InventoryKey; label: string }, extras?: { badge?: ReactNode; hint?: ReactNode }) => (
     <div className="revision-quantity-field" key={field.key}>
-      {BOOLEAN_FIELDS.has(field.key) ? <ChoiceField name={field.key} label={field.label} options={["Si", "No"]} value={values[field.key]} onChange={change} errors={errors} badge={extras?.badge} hint={extras?.hint} /> : QUANTITY_LIMITS[field.key] !== undefined ?
-        <ChoiceField name={field.key} label={field.label} numeric options={Array.from({ length: QUANTITY_LIMITS[field.key]! + 1 }, (_, index) => String(index))} value={values[field.key]} onChange={change} errors={errors} badge={extras?.badge} hint={extras?.hint} /> : <>
+      {BOOLEAN_FIELDS.has(field.key) ? <ChoiceField name={field.key} label={field.label} options={["Si", "No"]} value={values[field.key]} onChange={change} errors={errors} inline={!extras} badge={extras?.badge} hint={extras?.hint} /> : QUANTITY_LIMITS[field.key] !== undefined ?
+        <ChoiceField name={field.key} label={field.label} numeric options={Array.from({ length: QUANTITY_LIMITS[field.key]! + 1 }, (_, index) => String(index))} value={values[field.key]} onChange={change} errors={errors} inline={!extras} badge={extras?.badge} hint={extras?.hint} /> : <>
         <div className="revision-quantity-row">
           <label htmlFor={`revision-${field.key}`}>{field.label}</label>
           <div className="revision-stepper">

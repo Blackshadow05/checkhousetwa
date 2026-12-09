@@ -14,6 +14,7 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  StickyNote,
   WifiOff,
   X,
 } from "lucide-react";
@@ -91,7 +92,12 @@ function tieneNota(row: InicioRevisionRow) {
 }
 
 function NotaChip() {
-  return <span className={styles.noteChip} aria-hidden="true">📝 Nota</span>;
+  return (
+    <span className={styles.noteChip} aria-hidden="true">
+      <StickyNote size={12} strokeWidth={2.1} aria-hidden="true" />
+      Nota
+    </span>
+  );
 }
 
 const PENDING_LABEL: Record<PendingRevision["status"], string> = {
@@ -317,7 +323,11 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
 
       <div className={styles.titleRow}>
         <h2>Revisiones</h2>
-        <span>{busqueda?.estado === "lista" ? busqueda.total : busqueda ? "" : archive.total}</span>
+        {busqueda?.estado === "lista" ? (
+          <span className={styles.titleCount}>{busqueda.total}</span>
+        ) : !busqueda ? (
+          <span className={styles.titleCount}>{archive.total}</span>
+        ) : null}
       </div>
       {/* Hijo directo de la sección para que el sticky abarque toda la pantalla y no solo la barra de herramientas. */}
       <div ref={searchStickySentinelRef} aria-hidden="true" />
@@ -516,7 +526,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
                   </span>
                   <span className={styles.meta}>
                     <span className={styles.continue}>Continuar</span>
-                    <ChevronRight size={18} aria-hidden="true" />
+                    <ChevronRight size={16} aria-hidden="true" />
                   </span>
                 </button>
               );
@@ -615,7 +625,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
                       </span>
                       <span className={styles.meta}>
                         <span className={styles.time}>{dayLabel(revisionDay(row.created_at), archive.today)} · {shortTime(row.created_at)}</span>
-                        <ChevronRight size={18} aria-hidden="true" />
+                        <ChevronRight size={16} aria-hidden="true" />
                       </span>
                     </button>
                   ))}
@@ -648,9 +658,10 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
               <div key={item} className={styles.row}>
                 <div className={`${styles.plaque} skeleton`} />
                 <div className={styles.content}>
-                  <div className="skeleton" style={{ width: "40%", height: 16 }} />
-                  <div className="skeleton" style={{ width: "60%", height: 12 }} />
+                  <div className="skeleton" style={{ width: "36%", height: 22, borderRadius: 999 }} />
+                  <div className="skeleton" style={{ width: "58%", height: 14, borderRadius: 7 }} />
                 </div>
+                <div className="skeleton" style={{ width: 42, height: 13, borderRadius: 6 }} />
               </div>
             ))}
           </div>
@@ -715,7 +726,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
                     ) : (
                       <span className={styles.meta}>
                         <span className={styles.time}>{shortTime(row.created_at)}</span>
-                        <ChevronRight size={18} aria-hidden="true" />
+                        <ChevronRight size={16} aria-hidden="true" />
                       </span>
                     )}
                   </button>
@@ -851,7 +862,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
         title="Filtrar revisiones"
       >
         <h3 className="filter-section-title">Reporte</h3>
-        <div className="filter-options">
+        <div className={`filter-options ${styles.filterOptions}`}>
           <button type="button" aria-pressed={archive.reportFilter === null}
             className={archive.reportFilter === null ? "is-selected" : ""}
             onClick={() => { cerrarBusquedaSiActiva(); archive.setReportFilter(null); }}>
@@ -891,7 +902,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
               {selected && group.id === "caja_fuerte" && (
                 <div id={optionsId} className={styles.safeOptions} role="group" aria-label="Estado de caja fuerte">
                   <h3 className="filter-section-title">Estado</h3>
-                  <div className="filter-options">
+                  <div className={`filter-options ${styles.filterOptions}`}>
                     {[null, ...CAJA_FUERTE_FILTERS].map((value) => (
                       <button
                         key={value ?? "all"}

@@ -672,11 +672,13 @@ export function RevisionDetailScreen({ usuario }: { usuario: UsuarioShell }) {
               className={`detail-faltantes${faltantes.faltan.length ? " is-missing" : ""}`}
               role="status"
             >
-              {faltantes.faltan.length ? (
-                <CircleAlert size={20} className="detail-faltantes-icon" aria-hidden="true" />
-              ) : (
-                <Check size={20} className="detail-faltantes-icon" aria-hidden="true" />
-              )}
+              <span className="detail-faltantes-badge" aria-hidden="true">
+                {faltantes.faltan.length ? (
+                  <CircleAlert size={18} strokeWidth={2.2} />
+                ) : (
+                  <Check size={18} strokeWidth={2.4} />
+                )}
+              </span>
               <div>
                 <p>{resumenFaltantes(faltantes.faltan)}</p>
                 {noLleva && <p className="detail-faltantes-nota">{noLleva}</p>}
@@ -796,8 +798,8 @@ export function RevisionDetailScreen({ usuario }: { usuario: UsuarioShell }) {
               {row.notas || "Sin notas"}
             </p>
             {row.nota_extra?.trim() ? (
-              <div style={{ marginTop: 12, display: "grid", gap: 6 }}>
-                <h3 className="detail-row-label">Nota extra</h3>
+              <div className="detail-extra-note">
+                <h3 className="detail-extra-note-title">Nota extra</h3>
                 <p className="detail-notes">{row.nota_extra.trim()}</p>
               </div>
             ) : null}
