@@ -2,7 +2,41 @@
    El espacio inferior va en el contenido y no en el contenedor con scroll, para que siempre se aplique:
    deja libres el "+" y "Arriba" apilados (18 + 56 + 12 + 48 px), más un respiro. */
 .screen {
+  --rev-surface-border: color-mix(in srgb, var(--border) 68%, transparent);
+  --rev-divider: color-mix(in srgb, var(--border) 62%, transparent);
+  --rev-shadow-card:
+    0 1px 2px rgba(24, 42, 31, 0.035),
+    0 6px 20px -6px rgba(24, 42, 31, 0.06);
+  --rev-shadow-control:
+    0 1px 2px rgba(24, 42, 31, 0.04),
+    0 3px 10px -4px rgba(24, 42, 31, 0.055);
+  --rev-shadow-pill:
+    0 1px 2px rgba(24, 42, 31, 0.07),
+    0 3px 8px -2px rgba(24, 42, 31, 0.07);
+  --rev-shadow-sticky:
+    0 1px 0 color-mix(in srgb, var(--border) 75%, transparent),
+    0 10px 22px -14px rgba(24, 42, 31, 0.14);
+  --rev-radius-card: 20px;
+  --rev-radius-control: 14px;
+  --rev-radius-inner: 10px;
   padding-bottom: calc(124px + env(safe-area-inset-bottom));
+}
+
+:global(:root[data-theme="dark"]) .screen {
+  --rev-surface-border: color-mix(in srgb, var(--border) 88%, transparent);
+  --rev-divider: color-mix(in srgb, var(--border) 72%, transparent);
+  --rev-shadow-card:
+    0 1px 2px rgba(0, 0, 0, 0.24),
+    0 8px 22px -8px rgba(0, 0, 0, 0.36);
+  --rev-shadow-control:
+    0 1px 2px rgba(0, 0, 0, 0.22),
+    0 4px 12px -4px rgba(0, 0, 0, 0.28);
+  --rev-shadow-pill:
+    0 1px 3px rgba(0, 0, 0, 0.3),
+    0 3px 8px -2px rgba(0, 0, 0, 0.28);
+  --rev-shadow-sticky:
+    0 1px 0 var(--border),
+    0 12px 24px -12px rgba(0, 0, 0, 0.55);
 }
 
 .toolbar {
@@ -10,16 +44,16 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   margin-top: 4px;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 .titleRow {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  /* Con los 8px de relleno de la barra de búsqueda mantiene el hueco de 12px de antes (igual el margin-top de .toolbar). */
+  align-items: center;
+  gap: 10px;
+  /* Con los 8px de relleno de la barra de búsqueda mantiene el ritmo uniforme de 12px. */
   margin-bottom: 4px;
-  padding-inline: 2px;
+  padding-inline: 4px;
 }
 
 /* Solo la fila de búsqueda queda fija arriba del área con scroll (.app-screen); el header de la app está fuera
@@ -35,7 +69,7 @@
 }
 
 .searchBar[data-hidden] {
-  top: calc(-1 * var(--screen-padding-top) - var(--search-bar-height, 60px));
+  top: calc(-1 * var(--screen-padding-top) - var(--search-bar-height, 64px));
   pointer-events: none;
 }
 
@@ -43,20 +77,26 @@
   font-size: 1.75rem;
   font-weight: 700;
   line-height: 1.15;
-  letter-spacing: -0.8px;
+  letter-spacing: -0.028em;
 }
 
-.titleRow span {
+.titleCount {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 90%, transparent);
   color: var(--muted-foreground);
-  font-size: 0.9375rem;
-  font-weight: 550;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 
 .searchRow {
   display: flex;
   min-width: 0;
-  gap: 8px;
+  gap: 10px;
 }
 
 .search {
@@ -64,22 +104,28 @@
   flex: 1;
   align-items: center;
   min-width: 0;
-  min-height: 44px;
-  gap: 8px;
-  padding-left: 12px;
-  border-radius: 12px;
-  background: var(--muted);
+  min-height: 48px;
+  gap: 10px;
+  padding-left: 14px;
+  border: 1px solid var(--rev-surface-border);
+  border-radius: var(--rev-radius-control);
+  background: var(--card);
   color: var(--muted-foreground);
+  box-shadow: var(--rev-shadow-control);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 
 .search:focus-within {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 35%, transparent);
+  border-color: color-mix(in srgb, var(--ring) 65%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--ring) 18%, transparent),
+    var(--rev-shadow-control);
 }
 
 .search input {
   width: 100%;
   min-width: 0;
-  height: 44px;
+  height: 46px;
   padding-right: 6px;
   background: transparent;
   color: var(--foreground);
@@ -88,7 +134,7 @@
 }
 
 .search input::placeholder {
-  color: var(--muted-foreground);
+  color: color-mix(in srgb, var(--muted-foreground) 85%, transparent);
   opacity: 1;
 }
 
@@ -101,7 +147,7 @@
   place-items: center;
   flex-shrink: 0;
   width: 44px;
-  height: 44px;
+  height: 46px;
 }
 
 .searchClear > svg {
@@ -109,41 +155,46 @@
   height: 18px;
   padding: 3px;
   border-radius: 50%;
-  background: var(--muted-foreground);
-  color: var(--muted);
+  background: color-mix(in srgb, var(--muted-foreground) 72%, transparent);
+  color: var(--card);
 }
 
 .filterButton {
   position: relative;
   display: grid;
   place-items: center;
-  flex: 0 0 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: var(--muted);
+  flex: 0 0 48px;
+  height: 48px;
+  border: 1px solid var(--rev-surface-border);
+  border-radius: var(--rev-radius-control);
+  background: var(--card);
   color: var(--foreground);
+  box-shadow: var(--rev-shadow-control);
 }
 
 .filterButton[data-active] {
+  border-color: transparent;
   background: var(--primary);
   color: var(--primary-foreground);
+  box-shadow: 0 2px 10px -2px color-mix(in srgb, var(--primary) 42%, transparent);
 }
 
 .filterDot {
   position: absolute;
-  top: -4px;
-  right: -4px;
+  top: -5px;
+  right: -5px;
   display: grid;
   place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding-inline: 4px;
+  min-width: 19px;
+  height: 19px;
+  padding-inline: 5px;
   border: 2px solid var(--background);
-  border-radius: 9px;
+  border-radius: 999px;
   background: var(--rose-text);
   color: #fff;
   font-size: 0.625rem;
-  font-weight: 650;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .segmented {
@@ -152,21 +203,22 @@
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 2px;
-  padding: 3px;
-  border-radius: 12px;
+  padding: 4px;
+  border-radius: var(--rev-radius-control);
   background: var(--muted);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 55%, transparent);
 }
 
 .segmentIndicator {
   position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 3px;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
   z-index: 0;
-  width: calc((100% - 14px) / 5);
-  border-radius: 9px;
+  width: calc((100% - 16px) / 5);
+  border-radius: var(--rev-radius-inner);
   background: var(--card);
-  box-shadow: 0 1px 3px #0000001a;
+  box-shadow: var(--rev-shadow-pill);
   transform: translateX(calc(var(--segment-index, 0) * (100% + 2px)));
   transition:
     transform 340ms cubic-bezier(0.3, 1.18, 0.5, 1),
@@ -183,11 +235,12 @@
 .segmented button {
   position: relative;
   z-index: 1;
-  min-height: 48px;
-  border-radius: 9px;
+  min-height: 44px;
+  border-radius: var(--rev-radius-inner);
   color: var(--muted-foreground);
   font-size: 0.8125rem;
-  font-weight: 550;
+  font-weight: 500;
+  letter-spacing: -0.01em;
   white-space: nowrap;
   -webkit-tap-highlight-color: transparent;
   transition: color 200ms ease;
@@ -195,18 +248,19 @@
 
 .segmented button[aria-pressed="true"] {
   color: var(--foreground);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .dateSegment {
   z-index: 1;
   justify-content: center;
   min-width: 0;
-  min-height: 48px;
-  border-radius: 9px;
+  min-height: 44px;
+  border-radius: var(--rev-radius-inner);
   color: var(--foreground);
   font-size: 0.8125rem;
-  font-weight: 650;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -219,35 +273,53 @@
 
 .dateSegment[data-empty] :global(.date-input-text) {
   color: var(--muted-foreground);
-  font-weight: 550;
+  font-weight: 500;
+}
+
+.filterOptions {
+  gap: 8px;
+}
+
+.filterOptions button {
+  border-color: var(--rev-surface-border);
+  border-radius: var(--rev-radius-control);
+  padding: 12px 14px;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.filterOptions button:global(.is-selected) {
+  font-weight: 600;
 }
 
 .subOptions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 10px 12px 12px;
-  border-left: 2px solid var(--primary);
-  border-radius: 0 12px 12px 0;
-  background: var(--secondary);
+  padding: 12px;
+  border-radius: var(--rev-radius-control);
+  background: var(--background);
 }
 
 .subOptions button {
   justify-content: center;
   min-height: 44px;
-  padding: 0 18px;
+  padding: 0 16px;
+  border: 1px solid var(--rev-surface-border);
   border-radius: 999px;
   background: var(--card);
   color: var(--foreground);
   font-size: 0.875rem;
-  font-weight: 550;
+  font-weight: 500;
+  box-shadow: var(--rev-shadow-control);
 }
 
 .subOptions button[aria-pressed="true"] {
-  border-color: var(--primary);
+  border-color: transparent;
   background: var(--primary);
   color: var(--primary-foreground);
-  font-weight: 650;
+  font-weight: 600;
+  box-shadow: none;
 }
 
 .chips {
@@ -267,10 +339,11 @@
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  min-height: 48px;
+  min-height: 44px;
   gap: 6px;
-  padding: 0 10px 0 14px;
-  border-radius: 24px;
+  padding: 0 12px 0 14px;
+  border: 1px solid color-mix(in srgb, var(--primary) 14%, transparent);
+  border-radius: 999px;
   background: var(--secondary);
   color: var(--primary);
   font-size: 0.8125rem;
@@ -281,19 +354,19 @@
 .groups {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 
 /* Se pega justo debajo de la barra de búsqueda; con la barra escondida sube al borde con la misma transición. */
 .dayHeading {
   position: sticky;
-  top: calc(var(--search-bar-height, 60px) - var(--screen-padding-top));
+  top: calc(var(--search-bar-height, 64px) - var(--screen-padding-top));
   z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 40px;
-  padding: 8px 4px;
+  min-height: 38px;
+  padding: 8px 6px 10px;
   transition: top 200ms ease;
 }
 
@@ -321,8 +394,7 @@
 
 .searchBar::after,
 .dayHeading::after {
-  border-bottom: 1px solid var(--border);
-  box-shadow: var(--sticky-shadow);
+  box-shadow: var(--rev-shadow-sticky);
   opacity: 0;
   transition: opacity 160ms ease;
 }
@@ -359,7 +431,7 @@
 
 /* El foco de teclado no queda tapado por la barra y el encabezado de fecha pegados. */
 :global(.app-screen):has(> .screen) {
-  scroll-padding-top: calc(var(--search-bar-height, 60px) + 48px);
+  scroll-padding-top: calc(var(--search-bar-height, 64px) + 48px);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -373,21 +445,24 @@
 
 .dayHeading h3 {
   color: var(--muted-foreground);
-  font-size: 0.8125rem;
-  font-weight: 650;
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .dayHeading span {
-  color: var(--muted-foreground);
-  font-size: 0.75rem;
+  color: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
+  font-size: 0.8125rem;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
 .list {
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 16px;
+  border: 1px solid var(--rev-surface-border);
+  border-radius: var(--rev-radius-card);
   background: var(--card);
+  box-shadow: var(--rev-shadow-card);
 }
 
 .row {
@@ -398,16 +473,16 @@
   align-items: center;
   width: 100%;
   min-width: 0;
-  min-height: 72px;
-  gap: 12px;
-  padding: 12px 10px 12px 12px;
+  min-height: 76px;
+  gap: 14px;
+  padding: 14px 16px;
   text-align: left;
   color: var(--foreground);
   -webkit-tap-highlight-color: transparent;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
-  transition: background-color 120ms ease;
+  transition: background-color 140ms ease;
 }
 
 /* Toda la fila es un solo blanco de clic: ni el chip "Nota", ni la placa, ni los textos capturan el puntero. */
@@ -419,10 +494,10 @@
   content: "";
   position: absolute;
   top: 0;
-  right: 0;
-  left: 72px;
+  right: 16px;
+  left: 78px;
   height: 1px;
-  background: var(--border);
+  background: var(--rev-divider);
 }
 
 .row[data-tone="sage"] { --card-tint: var(--sage-bg); --card-ink: var(--sage-text); }
@@ -440,6 +515,7 @@
   border-radius: 14px;
   background: var(--card-tint);
   color: var(--card-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--card-ink) 8%, transparent);
 }
 
 .number {
@@ -447,11 +523,11 @@
   padding-inline: 2px;
   font-size: 1.125rem;
   font-weight: 700;
-  letter-spacing: -0.4px;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
   text-align: center;
-  line-height: 1.1;
+  line-height: 1.05;
 }
 
 .content {
@@ -459,7 +535,7 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
-  gap: 5px;
+  gap: 6px;
 }
 
 .top {
@@ -472,30 +548,38 @@
 }
 
 .top :global(.status-badge) {
-  padding: 2px 7px;
+  padding: 3px 9px;
   gap: 4px;
-  border-radius: 6px;
+  border-radius: 999px;
   font-size: 0.75rem;
   font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.005em;
   min-width: 0;
 }
 
 .noteChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex-shrink: 0;
-  padding: 2px 7px;
-  border-radius: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
   background: var(--muted);
   color: var(--muted-foreground);
   font-size: 0.75rem;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.25;
   white-space: nowrap;
 }
 
 .name {
   overflow: hidden;
-  color: var(--muted-foreground);
-  font-size: 0.8125rem;
+  color: color-mix(in srgb, var(--foreground) 80%, var(--muted-foreground));
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.008em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -504,13 +588,19 @@
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 2px;
+  gap: 6px;
   color: var(--muted-foreground);
 }
 
+.meta > svg {
+  opacity: 0.45;
+}
+
 .time {
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
   white-space: nowrap;
 }
 
@@ -518,34 +608,41 @@
    separaba del puntero en los bordes y el clic caía en la lista en vez de abrir la revisión. */
 .list .row:active:not(:disabled) {
   transform: none;
-  background: var(--muted);
+  background: color-mix(in srgb, var(--muted) 85%, var(--card));
 }
 
 @media (hover: hover) {
   .row:hover {
-    background: color-mix(in srgb, var(--muted) 60%, var(--card));
+    background: color-mix(in srgb, var(--muted) 50%, var(--card));
   }
 }
 
 .row:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
-  border-radius: 16px;
+  border-radius: var(--rev-radius-card);
 }
 
 
 .safeOptions {
   min-width: 0;
-  padding: 4px 12px 12px;
-  border-left: 2px solid var(--primary);
-  border-radius: 0 12px 12px 0;
+  padding: 8px 12px 12px;
+  border-radius: var(--rev-radius-control);
+  background: var(--background);
+}
+
+.safeOptions .filterOptions button {
+  background: var(--card);
+}
+
+.safeOptions .filterOptions button:global(.is-selected) {
   background: var(--secondary);
 }
 
 @media (max-width: 359px) {
-  .row { gap: 10px; padding-left: 10px; }
-  .plaque { flex-basis: 44px; height: 44px; }
-  .row + .row::before { left: 64px; }
+  .row { gap: 12px; padding: 12px; }
+  .plaque { flex-basis: 44px; height: 44px; border-radius: 12px; }
+  .row + .row::before { right: 12px; left: 68px; }
   .segmented button, .dateSegment { font-size: 0.75rem; }
 }
 
@@ -574,7 +671,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .row, .segmented button, .segmentIndicator { transition: none; }
+  .search, .row, .segmented button, .segmentIndicator { transition: none; }
   .groups[data-direction] { animation: none; }
 }
 
@@ -585,7 +682,7 @@
   gap: 5px;
   color: var(--muted-foreground);
   font-size: 0.75rem;
-  font-weight: 550;
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -606,15 +703,9 @@
 }
 
 .row[data-tone="pendiente"] {
-  --card-tint: var(--alert-border);
+  --card-tint: color-mix(in srgb, var(--alert-border) 28%, var(--alert-bg));
   --card-ink: var(--alert-text);
-  background: var(--alert-bg);
-  border-radius: 16px;
-  box-shadow: inset 3px 0 0 var(--alert-border);
-}
-
-.row[data-tone="pendiente"] .plaque {
-  color: #3d2c00;
+  background: color-mix(in srgb, var(--alert-bg) 55%, var(--card));
 }
 
 .row[data-tone="pendiente"] .name {
@@ -622,13 +713,15 @@
 }
 
 .laterChip {
-  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
   border-radius: 999px;
   background: var(--alert-border);
   color: #3d2c00;
-  font-size: 0.6875rem;
-  font-weight: 700;
-  letter-spacing: 0.2px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25;
   white-space: nowrap;
 }
 
@@ -644,10 +737,10 @@
   justify-content: space-between;
   gap: 12px;
   min-height: 56px;
-  padding: 0 18px;
-  border: 1px solid var(--border);
+  padding: 0 16px;
+  border: 1px solid var(--rev-surface-border);
   border-radius: 16px;
-  background: var(--card);
+  background: var(--background);
   color: var(--foreground);
   font-size: 0.9375rem;
   font-weight: 600;
@@ -662,14 +755,19 @@
   display: none;
 }
 
+.row[data-tone="pendiente"] + .row[data-tone="pendiente"]::before {
+  display: block;
+  background: color-mix(in srgb, var(--alert-border) 28%, transparent);
+}
+
 .saved {
-  margin-bottom: 8px;
+  margin-bottom: 16px;
 }
 
 .continue {
   color: var(--primary);
   font-size: 0.8125rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .askButton {
@@ -677,13 +775,15 @@
   min-width: 0;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
+  min-height: 46px;
   padding: 10px 14px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--primary) 10%, var(--muted));
+  border: 1px solid color-mix(in srgb, var(--primary) 16%, transparent);
+  border-radius: var(--rev-radius-control);
+  background: color-mix(in srgb, var(--primary) 8%, var(--card));
   color: var(--foreground);
-  font-size: 0.9375rem;
-  font-weight: 550;
+  box-shadow: var(--rev-shadow-control);
+  font-size: 0.875rem;
+  font-weight: 600;
   text-align: left;
 }
 
@@ -712,7 +812,7 @@
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  margin-bottom: 18px;
+  margin-bottom: 20px;
   animation: answer-in 180ms ease-out;
 }
 
@@ -720,10 +820,10 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-left: 2px;
+  padding-left: 4px;
   color: var(--muted-foreground);
   font-size: 0.875rem;
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .answerHeading > svg {
@@ -751,16 +851,17 @@
 .answerBody {
   display: grid;
   gap: 8px;
-  padding: 14px 16px;
-  border-radius: 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--rev-surface-border);
+  border-radius: var(--rev-radius-card);
   background: var(--card, var(--muted));
-  box-shadow: inset 0 0 0 1px var(--border);
+  box-shadow: var(--rev-shadow-card);
 }
 
 .answerBody p {
   color: var(--foreground);
-  font-size: 1rem;
-  line-height: 1.45;
+  font-size: 0.9375rem;
+  line-height: 1.5;
 }
 
 .answerBody button {
