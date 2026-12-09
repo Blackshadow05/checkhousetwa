@@ -108,6 +108,11 @@ const EMPTY_CONFIG: SavedConfig = {
 
 const configCache = new Map<string, { raw: string | null; value: SavedConfig }>();
 
+/** Keyboard heights below this are toolbars or browser chrome, not a keyboard. */
+const TECLADO_MIN_PX = 110;
+/** Tallest window height seen, to tell when the keyboard closes on Android. */
+let alturaCompletaVentana = 0;
+
 function storageKeyForUser(userId: number) {
   return `casitas:eventos-config-v2:u:${userId}`;
 }
@@ -523,6 +528,11 @@ export function EventosScreen({
   const [compartirAbierto, setCompartirAbierto] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const screenRef = useRef<HTMLElement>(null);
+  // While the search field has focus the list becomes a full-screen search:
+  // the header and filters hide, the field docks above the keyboard and the
+  // results fill the space above it (best match closest to the thumb).
+  const [searchMode, setSearchMode] = useState(false);
   const fetchingEventos = useRef(false);
   const fetchingInvitados = useRef(false);
   const queuedInvitadosRefresh = useRef(false);
@@ -1406,6 +1416,46 @@ export function EventosScreen({
     }
   };
 
+  useEffect(() => {
+    const screen = screenRef.current;
+    if (!searchMode || !screen) return;
+    const viewport = window.visualViewport;
+    let frame = 0;
+    let keyboardSeen = false;
+    const update = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        alturaCompletaVentana = Math.max(alturaCompletaVentana, window.innerHeight);
+        const top = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
+        const visible = viewport ? viewport.height : window.innerHeight;
+        // iOS keeps the layout viewport behind the keyboard; Android resizes it.
+        const keyboard = Math.max(0, Math.round(window.innerHeight - visible - top));
+        screen.style.setProperty("--ev-search-top", `${top}px`);
+        screen.style.setProperty("--ev-search-kb", `${keyboard}px`);
+        const shrink = alturaCompletaVentana - visible;
+        if (shrink >= TECLADO_MIN_PX) keyboardSeen = true;
+        // Android can hide the keyboard (back gesture) without blurring the field.
+        else if (keyboardSeen) searchInputRef.current?.blur();
+      });
+    };
+    const resetAltura = () => { alturaCompletaVentana = 0; update(); };
+    update();
+    viewport?.addEventListener("resize", update);
+    viewport?.addEventListener("scroll", update);
+    window.addEventListener("resize", update);
+    window.addEventListener("orientationchange", resetAltura);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport?.removeEventListener("resize", update);
+      viewport?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      window.removeEventListener("orientationchange", resetAltura);
+      screen.style.removeProperty("--ev-search-top");
+      screen.style.removeProperty("--ev-search-kb");
+    };
+  }, [searchMode]);
+
   const abrirEdicion = (invitado: EventoInvitadoRow) => {
     setEditando(invitado);
     setEditNombre(invitado.nombre_invitado);
@@ -2053,7 +2103,13 @@ export function EventosScreen({
         : null;
 
   return (
-    <section className={styles.screen} aria-label="Eventos">
+    <section
+      ref={screenRef}
+      className={styles.screen}
+      aria-label="Eventos"
+      data-search-mode={searchMode && configurado ? "true" : undefined}
+      onMouseDown={searchMode ? preserveKeyboardFocus : undefined}
+    >
       {!configurado ? (
         <>
           <div className={styles.header}>
@@ -2227,6 +2283,8 @@ export function EventosScreen({
                 placeholder="Buscar nombre, cédula, placa o nota"
                 aria-label="Buscar invitado o proveedor por nombre, cédula, placa, tipo o nota"
                 value={busqueda}
+                onFocus={() => setSearchMode(true)}
+                onBlur={() => setSearchMode(false)}
                 onChange={(event) => setBusqueda(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
@@ -2249,6 +2307,15 @@ export function EventosScreen({
                 </button>
               )}
             </div>
+            {searchMode && (
+              <button
+                type="button"
+                className={styles.searchDone}
+                onClick={() => searchInputRef.current?.blur()}
+              >
+                Listo
+              </button>
+            )}
           </div>
 
           {MOSTRAR_FILTRO_TIPO && hayBusqueda && filtroTipoActivo !== "todos" && (
@@ -2335,158 +2402,199 @@ export function EventosScreen({
             </div>
           )}
 
-          {(loadingInvitados || esperandoPrimerCargaEvento) &&
-          !invitadosActivos.length ? (
-            <div
-              className={styles.skeletonCard}
-              aria-label="Cargando lista del evento"
-            >
-              {[0, 1, 2, 3, 4].map((index) => (
-                <div key={index} className={styles.skeletonRow}>
-                  <div className={styles.skeletonBody}>
-                    <div className={styles.skeletonLine} />
-                    <div className={styles.skeletonLineShort} />
-                  </div>
-                  <div className={styles.skeletonCheck} />
-                </div>
-              ))}
-            </div>
-          ) : totalInvitados === 0 ? (
-            <div className={styles.emptyCard}>
-              <span className={styles.emptyIcon} aria-hidden>
-                <CalendarCheck2 size={26} />
-              </span>
-              <h2>Este evento no tiene registros</h2>
-              <p>
-                Agrega un invitado o proveedor directamente o cambia a otro evento activo.
-              </p>
-              <div className={styles.emptyActions}>
-                <button
-                  type="button"
-                  className={styles.primaryBtn}
-                  onClick={() => abrirNuevoInvitado()}
-                >
-                  <UserPlus size={18} aria-hidden />
-                  Agregar persona
-                </button>
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  onClick={abrirSelector}
-                >
-                  Cambiar evento
-                </button>
-              </div>
-            </div>
-          ) : filtradosTotal === 0 ? (
-            <div className={styles.emptyCard}>
-              <span className={styles.emptyIcon} aria-hidden>
-                <Search size={24} />
-              </span>
-              <h2>
-                {hayBusqueda
-                  ? "Sin coincidencias"
-                  : tipoTotalCount === 0 && filtroTipoActivo !== "todos"
-                    ? filtroTipoActivo === "Proveedor"
-                      ? "Sin proveedores registrados"
-                      : "Sin invitados registrados"
-                    : filtro === "pendientes"
-                      ? filtroTipoActivo === "Proveedor"
-                        ? "Todos los proveedores ingresaron"
-                        : filtroTipoActivo === "Invitado"
-                          ? "Todos los invitados ingresaron"
-                          : "Todos ingresaron"
-                      : "Aún no hay ingresos"}
-              </h2>
-              <p>
-                {hayBusqueda
-                  ? `No encontramos «${busquedaLimpia}» en invitados ni proveedores de este evento.`
-                  : tipoTotalCount === 0 && filtroTipoActivo !== "todos"
-                    ? filtroTipoActivo === "Proveedor"
-                      ? "Este evento todavía no tiene proveedores en la lista."
-                      : "Este evento todavía no tiene invitados en la lista."
-                    : filtro === "pendientes"
-                      ? "Ya se registró el ingreso de todas las personas en este filtro."
-                      : "Marca el check a la derecha de cada persona cuando llegue al portón."}
-              </p>
-              <div className={styles.emptyActions}>
-                {hayBusqueda ? (
-                  <>
-                    <button
-                      type="button"
-                      className={styles.primaryBtn}
-                      onClick={() => abrirNuevoInvitado(busquedaLimpia)}
+          <div className={styles.resultsArea}>
+            <div className={styles.resultsInner}>
+              {searchMode && !hayBusqueda && totalInvitados > 0 ? (
+                <p className={styles.searchHint}>
+                  <Search size={16} aria-hidden />
+                  Escribe nombre, cédula, placa o nota. Se busca en toda la lista.
+                </p>
+              ) : (
+                  (loadingInvitados || esperandoPrimerCargaEvento) &&
+                  !invitadosActivos.length ? (
+                    <div
+                      className={styles.skeletonCard}
+                      aria-label="Cargando lista del evento"
                     >
-                      <UserPlus size={18} aria-hidden />
-                      Agregar «{busquedaLimpia}» e ingresar
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.secondaryBtn}
-                      onClick={() => {
-                        setBusqueda("");
-                        searchInputRef.current?.focus();
-                      }}
-                    >
-                      Limpiar búsqueda
-                    </button>
-                  </>
-                ) : tipoTotalCount === 0 && filtroTipoActivo !== "todos" ? (
-                  <>
-                    <button
-                      type="button"
-                      className={styles.primaryBtn}
-                      onClick={() => abrirNuevoInvitado()}
-                    >
-                      <UserPlus size={18} aria-hidden />
-                      {filtroTipoActivo === "Proveedor"
-                        ? "Agregar proveedor"
-                        : "Agregar invitado"}
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.secondaryBtn}
-                      onClick={() => {
-                        setFiltroTipo("todos");
-                        setFiltro("todos");
-                      }}
-                    >
-                      Ver todos ({totalInvitados})
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className={styles.secondaryBtn}
-                    onClick={() => setFiltro("todos")}
-                  >
-                    {estadoTodosCount > 0
-                      ? `Ver todos (${estadoTodosCount})`
-                      : "Ver todos"}
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className={styles.listGroup}>
-              {listaPrincipal.length > 0 && (
-                <ul className={styles.list}>
-                  {listaPrincipal.map(renderGuestRow)}
-                </ul>
-              )}
+                      {[0, 1, 2, 3, 4].map((index) => (
+                        <div key={index} className={styles.skeletonRow}>
+                          <div className={styles.skeletonBody}>
+                            <div className={styles.skeletonLine} />
+                            <div className={styles.skeletonLineShort} />
+                          </div>
+                          <div className={styles.skeletonCheck} />
+                        </div>
+                      ))}
+                    </div>
+                  ) : totalInvitados === 0 ? (
+                    <div className={styles.emptyCard}>
+                      <span className={styles.emptyIcon} aria-hidden>
+                        <CalendarCheck2 size={26} />
+                      </span>
+                      <h2>Este evento no tiene registros</h2>
+                      <p>
+                        Agrega un invitado o proveedor directamente o cambia a otro evento activo.
+                      </p>
+                      <div className={styles.emptyActions}>
+                        <button
+                          type="button"
+                          className={styles.primaryBtn}
+                          onClick={() => abrirNuevoInvitado()}
+                        >
+                          <UserPlus size={18} aria-hidden />
+                          Agregar persona
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.secondaryBtn}
+                          onClick={abrirSelector}
+                        >
+                          Cambiar evento
+                        </button>
+                      </div>
+                    </div>
+                  ) : filtradosTotal === 0 ? (
+                    <div className={styles.emptyCard}>
+                      <span className={styles.emptyIcon} aria-hidden>
+                        <Search size={24} />
+                      </span>
+                      <h2>
+                        {hayBusqueda
+                          ? "Sin coincidencias"
+                          : tipoTotalCount === 0 && filtroTipoActivo !== "todos"
+                            ? filtroTipoActivo === "Proveedor"
+                              ? "Sin proveedores registrados"
+                              : "Sin invitados registrados"
+                            : filtro === "pendientes"
+                              ? filtroTipoActivo === "Proveedor"
+                                ? "Todos los proveedores ingresaron"
+                                : filtroTipoActivo === "Invitado"
+                                  ? "Todos los invitados ingresaron"
+                                  : "Todos ingresaron"
+                              : "Aún no hay ingresos"}
+                      </h2>
+                      <p>
+                        {hayBusqueda
+                          ? `No encontramos «${busquedaLimpia}» en invitados ni proveedores de este evento.`
+                          : tipoTotalCount === 0 && filtroTipoActivo !== "todos"
+                            ? filtroTipoActivo === "Proveedor"
+                              ? "Este evento todavía no tiene proveedores en la lista."
+                              : "Este evento todavía no tiene invitados en la lista."
+                            : filtro === "pendientes"
+                              ? "Ya se registró el ingreso de todas las personas en este filtro."
+                              : "Marca el check a la derecha de cada persona cuando llegue al portón."}
+                      </p>
+                      <div className={styles.emptyActions}>
+                        {hayBusqueda ? (
+                          <>
+                            <button
+                              type="button"
+                              className={styles.primaryBtn}
+                              onClick={() => abrirNuevoInvitado(busquedaLimpia)}
+                            >
+                              <UserPlus size={18} aria-hidden />
+                              Agregar «{busquedaLimpia}» e ingresar
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.secondaryBtn}
+                              onClick={() => {
+                                setBusqueda("");
+                                searchInputRef.current?.focus();
+                              }}
+                            >
+                              Limpiar búsqueda
+                            </button>
+                          </>
+                        ) : tipoTotalCount === 0 && filtroTipoActivo !== "todos" ? (
+                          <>
+                            <button
+                              type="button"
+                              className={styles.primaryBtn}
+                              onClick={() => abrirNuevoInvitado()}
+                            >
+                              <UserPlus size={18} aria-hidden />
+                              {filtroTipoActivo === "Proveedor"
+                                ? "Agregar proveedor"
+                                : "Agregar invitado"}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.secondaryBtn}
+                              onClick={() => {
+                                setFiltroTipo("todos");
+                                setFiltro("todos");
+                              }}
+                            >
+                              Ver todos ({totalInvitados})
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className={styles.secondaryBtn}
+                            onClick={() => setFiltro("todos")}
+                          >
+                            {estadoTodosCount > 0
+                              ? `Ver todos (${estadoTodosCount})`
+                              : "Ver todos"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className={styles.listGroup}>
+                      {searchMode && hayBusqueda ? (
+                        <>
+                          {/* Reversed so the best match sits right above the search field. */}
+                          {listaIngresaronBusqueda.length > 0 && (
+                            <>
+                              <p className={styles.listSectionHeading}>
+                                Ya ingresaron ({listaIngresaronBusqueda.length})
+                              </p>
+                              <ul className={styles.list}>
+                                {[...listaIngresaronBusqueda].reverse().map(renderGuestRow)}
+                              </ul>
+                            </>
+                          )}
+                          {listaPrincipal.length > 0 && (
+                            <>
+                              {listaIngresaronBusqueda.length > 0 && (
+                                <p className={styles.listSectionHeading}>
+                                  Pendientes ({listaPrincipal.length})
+                                </p>
+                              )}
+                              <ul className={styles.list}>
+                                {[...listaPrincipal].reverse().map(renderGuestRow)}
+                              </ul>
+                            </>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {listaPrincipal.length > 0 && (
+                            <ul className={styles.list}>
+                              {listaPrincipal.map(renderGuestRow)}
+                            </ul>
+                          )}
 
-              {hayBusqueda && listaIngresaronBusqueda.length > 0 && (
-                <>
-                  <p className={styles.listSectionHeading}>
-                    Ya ingresaron ({listaIngresaronBusqueda.length})
-                  </p>
-                  <ul className={styles.list}>
-                    {listaIngresaronBusqueda.map(renderGuestRow)}
-                  </ul>
-                </>
+                          {hayBusqueda && listaIngresaronBusqueda.length > 0 && (
+                            <>
+                              <p className={styles.listSectionHeading}>
+                                Ya ingresaron ({listaIngresaronBusqueda.length})
+                              </p>
+                              <ul className={styles.list}>
+                                {listaIngresaronBusqueda.map(renderGuestRow)}
+                              </ul>
+                            </>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )
               )}
             </div>
-          )}
+          </div>
         </>
       )}
 
