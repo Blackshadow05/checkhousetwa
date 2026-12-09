@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowLeftRight, ArrowRight, CalendarDays, Camera, ClipboardCheck, Hash, MapPin, Monitor, Plus, RefreshCw, FileDown, FileSpreadsheet, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, CalendarDays, Camera, Hash, MapPin, Monitor, Plus, RefreshCw, FileDown, FileSpreadsheet, Search, X } from "lucide-react";
 import { fetchPantallas, updatePantallaCodigo } from "@/app/actions/pantallas";
 import { AdminUsuariosFeature, AdminUsuariosScreen } from "@/components/screens/admin-usuarios";
 import { HorariosScreen } from "@/components/screens/horarios-screen";
@@ -34,6 +34,9 @@ function parentPath(target: string) {
   return "/otros";
 }
 
+type PantallaView = "reporte" | "movimiento" | "inventario";
+const PANTALLA_VIEWS: ReadonlyArray<readonly [PantallaView, string]> = [["reporte", "Reportes"], ["movimiento", "Movimientos"], ["inventario", "Inventario"]];
+
 type CodeEditorTarget = {
   reporteId: number;
   title: string;
@@ -50,8 +53,8 @@ export function OtrosScreen({ active, session, onOpenEventos }: { active: boolea
   const [snapshot, setSnapshot] = useState<PantallaSnapshot | null>(null);
   const [loading, setLoading] = useState(false); const fetching = useRef(false);
   const [error, setError] = useState(""); const [message, setMessage] = useState("");
-  const [cached, setCached] = useState(true); const [tab, setTab] = useState("historial");
-  const [location, setLocation] = useState(""); const [type, setType] = useState<"reporte" | "movimiento">("reporte");
+  const [cached, setCached] = useState(true); const [view, setView] = useState<PantallaView>("reporte");
+  const [location, setLocation] = useState("");
   const [reportSearch, setReportSearch] = useState("");
   const [onlyWithoutCode, setOnlyWithoutCode] = useState(false);
   const [movementSearch, setMovementSearch] = useState("");
@@ -76,7 +79,7 @@ export function OtrosScreen({ active, session, onOpenEventos }: { active: boolea
   if (codeEditor && (!active || path !== "/reporte-pantallas")) setCodeEditor(null);
   if (!active && message) setMessage("");
   const keepMessageRef = useRef(false);
-  const tabIndex = tab === "historial" ? 0 : 1;
+  const tabIndex = PANTALLA_VIEWS.findIndex(([value]) => value === view);
   const tabDirection = useSlideDirection(tabIndex);
   const online = useOnline();
   const esAdmin = esRolAdmin(session.rol);
@@ -178,8 +181,7 @@ export function OtrosScreen({ active, session, onOpenEventos }: { active: boolea
   };
   const traceCodeInMovements = (code: string) => {
     setCodeEditor(null);
-    setTab("historial");
-    setType("movimiento");
+    setView("movimiento");
     setMovementSearchMode("codigo");
     setMovementCategory("todos");
     setMovementSearch(limpiarCodigoPantalla(code));
@@ -268,22 +270,16 @@ export function OtrosScreen({ active, session, onOpenEventos }: { active: boolea
     <div hidden={path !== "/reporte-pantallas"}>
       <button type="button" className="pantalla-back" onClick={backToOtros}><ArrowLeft size={18} aria-hidden />Otros</button>
       <div className="pantalla-toolbar"><h1>Reporte de pantallas</h1><button type="button" aria-label="Actualizar pantallas" disabled={loading || !online} onClick={() => void refresh()}><RefreshCw size={20} aria-hidden /></button></div>
-      <p>Reporte estado de Pantallas, movimientos y inventario</p>
-      <button type="button" className="pantalla-primary" onClick={() => openPantallaForm(tab === "historial" && type === "movimiento" ? "movimiento" : "reporte", tab === "historial" && type === "reporte" && reportSearch.length <= 2 && Number(reportSearch) >= 1 && Number(reportSearch) <= 50 ? String(Number(reportSearch)) : "")}><Plus size={20} aria-hidden /> Nuevo registro</button>
+      <button type="button" className="pantalla-primary" onClick={() => openPantallaForm(view === "movimiento" ? "movimiento" : "reporte", view === "reporte" && reportSearch.length <= 2 && Number(reportSearch) >= 1 && Number(reportSearch) <= 50 ? String(Number(reportSearch)) : "")}><Plus size={20} aria-hidden /> Nuevo registro</button>
       <p role="status" className="pantalla-status">{loading ? "Actualizando…" : !online ? "Sin conexión · Últimos datos guardados" : cached || error ? "Últimos datos guardados" : snapshot ? "Datos actualizados" : "Sin datos disponibles"}{snapshot && ` · ${fechaHora(snapshot.updatedAt)}`}</p>
       {message && <p role="status" className="pantalla-notice">{message}</p>}{error && <p role="alert" className="pantalla-error">{error}</p>}
-      <div className="pantalla-tabs" aria-label="Vista de pantallas"><SegmentIndicator activeIndex={tabIndex} />{["historial", "inventario"].map(t => <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)}>{t === "historial" ? "Historial" : "Inventario"}</button>)}</div>
-      <div key={tab} className="slide-enter" data-direction={tabDirection}>{tab === "historial" ? <>
-        <div className="pantalla-type" role="group" aria-labelledby="pantalla-type-label"><span id="pantalla-type-label">Vista</span><div className="pantalla-type-options">{([["reporte", "Reportes", ClipboardCheck], ["movimiento", "Movimientos", ArrowLeftRight]] as const).map(([value, label, Icon]) => <button key={value} type="button" aria-pressed={type === value} onClick={() => setType(value)}><Icon size={18} aria-hidden />{label}</button>)}</div></div>
-        {type === "reporte" ? <>
+      <div className="pantalla-tabs pantalla-tabs-three" role="group" aria-label="Vista de pantallas"><SegmentIndicator activeIndex={tabIndex} />{PANTALLA_VIEWS.map(([value, label]) => <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)}>{label}</button>)}</div>
+      <div key={view} className="slide-enter" data-direction={tabDirection}>{view !== "inventario" ? <>
+        {view === "reporte" ? <>
           <div className="pantalla-search">
             <Search size={18} className="pantalla-search-icon" aria-hidden />
             <input name="buscar-reportes" type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off" maxLength={CODIGO_PANTALLA_MAX} aria-label="Buscar por número de casita o código de pantalla" placeholder="Buscar casita (1–50) o código…" value={reportSearch} onChange={e => setReportSearch(limpiarCodigoPantalla(e.target.value))} />
             {reportSearch && <button type="button" className="pantalla-search-clear" aria-label="Limpiar búsqueda" onClick={() => setReportSearch("")}><X size={18} aria-hidden /></button>}
-          </div>
-          <div className="pantalla-chips pantalla-chips-two" role="group" aria-label="Filtrar reportes">
-            <button type="button" aria-pressed={!onlyWithoutCode} onClick={() => setOnlyWithoutCode(false)}>Todas ({allConsolidatedReports.length})</button>
-            <button type="button" aria-pressed={onlyWithoutCode} onClick={() => setOnlyWithoutCode(true)}>Sin código ({sinCodigoCasitasCount})</button>
           </div>
           {reportTrackedMatches.map(track => (
             <article className="pantalla-track-card" key={`report-track-${track.codigo}`}>
@@ -302,11 +298,15 @@ export function OtrosScreen({ active, session, onOpenEventos }: { active: boolea
             </article>
           ))}
           <div className="pantalla-toolbar pantalla-export-bar">
-            <span>{loading && !snapshot ? "Cargando reportes…" : `${consolidatedReports.length} ${consolidatedReports.length === 1 ? "casita" : "casitas"}`}</span>
-            <div className="pantalla-export-actions">
-              <button type="button" disabled={!pdfCandidates.length} onClick={() => setExportSheet({ reports: pdfCandidates, format: "pdf" })}><FileDown size={18} aria-hidden /> PDF</button>
-              <button type="button" disabled={!pdfCandidates.length} onClick={() => setExportSheet({ reports: pdfCandidates, format: "sheets" })}><FileSpreadsheet size={18} aria-hidden /> Sheets</button>
+            <div className="pantalla-list-filters">
+              <span>{loading && !snapshot ? "Cargando reportes…" : `${consolidatedReports.length} ${consolidatedReports.length === 1 ? "casita" : "casitas"}`}</span>
+              {(sinCodigoCasitasCount > 0 || onlyWithoutCode) && (
+                <button type="button" className="pantalla-filter-chip" aria-pressed={onlyWithoutCode} aria-label={onlyWithoutCode ? "Quitar filtro: casitas sin código" : `Mostrar solo casitas sin código (${sinCodigoCasitasCount})`} onClick={() => setOnlyWithoutCode(current => !current)}>
+                  Sin código · {sinCodigoCasitasCount}{onlyWithoutCode && <X size={14} aria-hidden />}
+                </button>
+              )}
             </div>
+            <button type="button" className="pantalla-export-button" disabled={!pdfCandidates.length} onClick={() => setExportSheet({ reports: pdfCandidates, format: "pdf" })}><FileDown size={18} aria-hidden /> Exportar</button>
           </div>
           {loading && !snapshot && <div className="pantalla-skeleton" aria-label="Cargando registros" />}
           {!loading && !consolidatedReports.length && <div className="pantalla-card">

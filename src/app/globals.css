@@ -27,14 +27,17 @@
 .pantalla-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .pantalla-toolbar h1 { flex: 1; }
 .pantalla-export-bar { flex-wrap: wrap; }
-.pantalla-export-actions { display: flex; align-items: center; gap: 6px; }
-.otros-screen .pantalla-export-actions button { min-height: 44px; padding: 6px 12px; border: 1px solid var(--border); background: var(--card); color: var(--foreground); font-size: 13px; }
+.pantalla-list-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
+.otros-screen .pantalla-filter-chip { min-height: 44px; min-width: 0; gap: 6px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); color: var(--muted-foreground); font-size: 13px; -webkit-tap-highlight-color: transparent; transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease; }
+.otros-screen .pantalla-filter-chip[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, var(--card)); color: var(--primary); }
+.otros-screen .pantalla-export-button { min-height: 44px; gap: 6px; padding: 6px 14px; border: 1px solid var(--border); background: var(--card); color: var(--foreground); font-size: 13px; margin-left: auto; }
 .otros-screen .pantalla-primary { background: var(--primary); color: var(--primary-foreground); width: 100%; margin: 8px 0; }
 .pantalla-status { color: var(--muted-foreground); font-size: 12px; }
 .pantalla-card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 16px; margin: 14px 0; overflow-wrap: anywhere; }
 .pantalla-tabs { position: relative; isolation: isolate; display: flex; padding: 4px; border-radius: 14px; background: var(--secondary); margin: 18px 0; }
 .pantalla-tabs button { position: relative; z-index: 1; flex: 1; -webkit-tap-highlight-color: transparent; transition: color 200ms ease; }
 .pantalla-tabs button[aria-pressed=true] { color: var(--primary); }
+.otros-screen .pantalla-tabs-three button { min-width: 0; padding: 8px 4px; font-size: clamp(13px, 3.7vw, 14px); white-space: nowrap; }
 .segment-indicator {
   position: absolute;
   top: 0;
@@ -61,7 +64,7 @@
 @keyframes slideEnterBack { from { opacity: 0; transform: translateX(-28px); } }
 @keyframes slideEnterFade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .segment-indicator, .pantalla-tabs button, .otros-screen .pantalla-type-options button { transition: none; }
+  .segment-indicator, .pantalla-tabs button, .otros-screen .pantalla-type-options button, .otros-screen .pantalla-filter-chip { transition: none; }
   .slide-enter[data-direction] { animation: none; }
 }
 .pantalla-type { display: grid; gap: 6px; margin: 14px 0; }
