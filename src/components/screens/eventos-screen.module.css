@@ -1786,11 +1786,13 @@
 
 .screen[data-search-mode="true"] .searchSticky {
   position: fixed;
-  top: auto;
+  /* Bottom edge of the visible area (just above the keyboard). */
+  top: calc(var(--ev-search-top, 0px) + var(--ev-search-vh, 100dvh));
   right: 0;
-  bottom: var(--ev-search-kb, 0px);
+  bottom: auto;
   left: 0;
   z-index: 32;
+  transform: translateY(-100%);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1827,9 +1829,10 @@
   position: fixed;
   top: var(--ev-search-top, 0px);
   right: 0;
-  bottom: calc(var(--ev-search-kb, 0px) + 63px);
+  bottom: auto;
   left: 0;
   z-index: 31;
+  height: calc(var(--ev-search-vh, 100dvh) - var(--ev-dock-h, 63px));
   display: flex;
   /* Anchors the results to the bottom, next to the field, and starts scrolled there. */
   flex-direction: column-reverse;
@@ -1843,7 +1846,9 @@
 
 .screen[data-search-mode="true"] .toast {
   z-index: 33;
-  bottom: calc(var(--ev-search-kb, 0px) + 72px);
+  top: calc(var(--ev-search-top, 0px) + var(--ev-search-vh, 100dvh) - var(--ev-dock-h, 63px) - 10px);
+  bottom: auto;
+  translate: 0 -100%;
 }
 
 .searchHint {
@@ -1862,7 +1867,7 @@
 }
 
 @keyframes evSearchDockIn {
-  from { opacity: 0; transform: translateY(12px); }
+  from { opacity: 0; translate: 0 12px; }
 }
 
 @keyframes evSearchResultsIn {

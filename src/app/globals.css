@@ -3509,3 +3509,9 @@ div.revision-photo-open { background-position: center; background-size: cover; }
 .theme-mode > svg {
   flex-shrink: 0;
 }
+
+/* Eventos search mode (focused search field docked above the keyboard). */
+:root[data-eventos-search] .app-header,
+:root[data-eventos-search] .bottom-navigation {
+  display: none;
+}
