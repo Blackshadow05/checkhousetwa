@@ -1420,6 +1420,10 @@ export function EventosScreen({
     const screen = screenRef.current;
     if (!searchMode || !screen) return;
     const viewport = window.visualViewport;
+    const root = document.documentElement;
+    // The app header and bottom navigation are useless while searching, and on
+    // iOS the page scroll that opens the keyboard can paint them over the results.
+    root.dataset.eventosSearch = "";
     let frame = 0;
     let keyboardSeen = false;
     const update = () => {
@@ -1427,12 +1431,14 @@ export function EventosScreen({
       frame = requestAnimationFrame(() => {
         frame = 0;
         alturaCompletaVentana = Math.max(alturaCompletaVentana, window.innerHeight);
+        // Fixed elements are laid out against the layout viewport; the visual
+        // viewport (what is on screen above the keyboard) sits at offsetTop.
         const top = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
-        const visible = viewport ? viewport.height : window.innerHeight;
-        // iOS keeps the layout viewport behind the keyboard; Android resizes it.
-        const keyboard = Math.max(0, Math.round(window.innerHeight - visible - top));
+        const visible = Math.round(viewport ? viewport.height : window.innerHeight);
+        const dock = searchInputRef.current?.closest<HTMLElement>(`.${styles.searchSticky}`);
         screen.style.setProperty("--ev-search-top", `${top}px`);
-        screen.style.setProperty("--ev-search-kb", `${keyboard}px`);
+        screen.style.setProperty("--ev-search-vh", `${visible}px`);
+        if (dock) screen.style.setProperty("--ev-dock-h", `${dock.offsetHeight}px`);
         const shrink = alturaCompletaVentana - visible;
         if (shrink >= TECLADO_MIN_PX) keyboardSeen = true;
         // Android can hide the keyboard (back gesture) without blurring the field.
@@ -1444,15 +1450,19 @@ export function EventosScreen({
     viewport?.addEventListener("resize", update);
     viewport?.addEventListener("scroll", update);
     window.addEventListener("resize", update);
+    window.addEventListener("scroll", update);
     window.addEventListener("orientationchange", resetAltura);
     return () => {
       cancelAnimationFrame(frame);
       viewport?.removeEventListener("resize", update);
       viewport?.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update);
       window.removeEventListener("orientationchange", resetAltura);
+      delete root.dataset.eventosSearch;
       screen.style.removeProperty("--ev-search-top");
-      screen.style.removeProperty("--ev-search-kb");
+      screen.style.removeProperty("--ev-search-vh");
+      screen.style.removeProperty("--ev-dock-h");
     };
   }, [searchMode]);
 
