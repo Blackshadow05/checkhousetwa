@@ -1881,3 +1881,7 @@
     animation: none;
   }
 }
+
+.resultsInner {
+  min-width: 0;
+}
