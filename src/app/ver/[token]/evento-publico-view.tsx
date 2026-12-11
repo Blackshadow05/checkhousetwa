@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import type { InvitadoPublico, VistaEventoPublico } from "@/lib/eventos-enlaces";
 import {
-  coincideBusquedaInvitado,
+  buscarInvitadosPriorizados,
   expandirConGrupo,
   fechaIngresoActualCR,
   formatoHoraIngreso,
@@ -47,20 +47,23 @@ type ApiVerResponse = {
   completo: boolean;
 };
 
-function coincideBusquedaPublica(
-  invitado: InvitadoPublico,
+/**
+ * Same ranking as the in-app search (name matches first, then notes, plate…),
+ * so the live view lists the same guests in the same order.
+ */
+function buscarInvitadosPublicos(
+  invitados: readonly InvitadoPublico[],
   consulta: string,
-): boolean {
-  return coincideBusquedaInvitado(
-    {
-      nombre_invitado: invitado.nombre_invitado,
-      id_invitado: null,
-      placa: invitado.placa,
-      tipo: tipoInvitadoEfectivo(invitado.tipo),
-      nota: invitado.nota ?? null,
-    },
-    consulta,
-  );
+): InvitadoPublico[] {
+  const buscables = invitados.map((item) => ({
+    item,
+    nombre_invitado: item.nombre_invitado,
+    id_invitado: null,
+    placa: item.placa,
+    tipo: tipoInvitadoEfectivo(item.tipo),
+    nota: item.nota ?? null,
+  }));
+  return buscarInvitadosPriorizados(buscables, consulta).map(({ item }) => item);
 }
 
 function maxUpdatedAtDeLista(
@@ -423,7 +426,7 @@ export function EventoPublicoView({
         const pendientesMatch: InvitadoPublico[] = [];
         const ingresaronMatch: InvitadoPublico[] = [];
         const coincidencias = expandirConGrupo(
-          invitados.filter((item) => coincideBusquedaPublica(item, busquedaLimpia)),
+          buscarInvitadosPublicos(invitados, busquedaLimpia),
           invitados,
         );
         for (const item of coincidencias) {
