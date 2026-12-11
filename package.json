@@ -23,6 +23,7 @@
     "test:eventos-hora": "node --experimental-strip-types --no-warnings --import ./scripts/ts-alias-loader.mjs scripts/test-eventos-hora-ingreso.mjs",
     "test:async-guards": "node --experimental-strip-types --no-warnings --import ./scripts/ts-alias-loader.mjs scripts/test-async-guards.mjs",
     "test:pantallas-upload": "node --experimental-strip-types --no-warnings --import ./scripts/ts-alias-loader.mjs scripts/test-pantallas-upload.mjs",
+    "test:eventos-busqueda": "node --experimental-strip-types --no-warnings --import ./scripts/ts-alias-loader.mjs scripts/test-eventos-busqueda.mjs",
     "test:evidencias": "node --experimental-strip-types --no-warnings --import ./scripts/ts-alias-loader.mjs scripts/test-revision-evidence-edit.mjs"
   },
   "dependencies": {
