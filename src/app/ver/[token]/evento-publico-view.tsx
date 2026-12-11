@@ -9,12 +9,14 @@ import {
   RefreshCw,
   Search,
   TriangleAlert,
+  Users,
   WifiOff,
   X,
 } from "lucide-react";
 import type { InvitadoPublico, VistaEventoPublico } from "@/lib/eventos-enlaces";
 import {
   coincideBusquedaInvitado,
+  expandirConGrupo,
   fechaIngresoActualCR,
   formatoHoraIngreso,
   horaIngresoActualCR,
@@ -94,7 +96,8 @@ function invitadoPublicoIgual(a: InvitadoPublico, b: InvitadoPublico): boolean {
     (a.nota ?? null) === (b.nota ?? null) &&
     a.hora_ingreso === b.hora_ingreso &&
     a.fecha_ingreso === b.fecha_ingreso &&
-    a.ingreso_por === b.ingreso_por
+    a.ingreso_por === b.ingreso_por &&
+    (a.grupo ?? null) === (b.grupo ?? null)
   );
 }
 
@@ -419,8 +422,11 @@ export function EventoPublicoView({
       if (hayBusqueda) {
         const pendientesMatch: InvitadoPublico[] = [];
         const ingresaronMatch: InvitadoPublico[] = [];
-        for (const item of invitados) {
-          if (!coincideBusquedaPublica(item, busquedaLimpia)) continue;
+        const coincidencias = expandirConGrupo(
+          invitados.filter((item) => coincideBusquedaPublica(item, busquedaLimpia)),
+          invitados,
+        );
+        for (const item of coincidencias) {
           if (invitadoAsistio(item)) {
             ingresaronMatch.push(item);
           } else {
@@ -468,6 +474,7 @@ export function EventoPublicoView({
     const asistio = invitadoAsistio(invitado);
     const horaLabel = formatoHoraIngreso(invitado.hora_ingreso);
     const tipo = tipoInvitadoEfectivo(invitado.tipo);
+    const grupoTexto = hayBusqueda ? invitado.grupo?.trim() ?? "" : "";
 
     return (
       <li
@@ -485,9 +492,17 @@ export function EventoPublicoView({
               {tipo}
             </span>
           </div>
-          {invitado.placa && (
+          {(invitado.placa || grupoTexto) && (
             <div className={styles.guestPlateRow}>
-              <span className={styles.plateChip}>{invitado.placa}</span>
+              {invitado.placa && (
+                <span className={styles.plateChip}>{invitado.placa}</span>
+              )}
+              {grupoTexto && (
+                <span className={styles.groupChip}>
+                  <Users size={12} aria-hidden />
+                  Grupo de {grupoTexto}
+                </span>
+              )}
             </div>
           )}
           {invitado.nota && (

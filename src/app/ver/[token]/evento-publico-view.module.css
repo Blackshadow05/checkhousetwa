@@ -662,6 +662,16 @@
   line-height: 1.35;
 }
 
+.groupChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
 .guestRow[data-checked="true"] .plateChip {
   background: color-mix(in srgb, var(--card) 75%, transparent);
   border-color: color-mix(in srgb, var(--pv-checked-bar) 24%, var(--border));

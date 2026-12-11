@@ -161,27 +161,218 @@ export function normalizarBusquedaInvitado(texto: string): string {
     .trim();
 }
 
+export type InvitadoBuscable = Pick<
+  EventoInvitadoRow,
+  "nombre_invitado" | "id_invitado" | "placa"
+> & {
+  tipo?: TipoInvitado | string | null;
+  nota?: string | null;
+};
+
+export type PuntajeBusquedaInvitado = {
+  /** Columna de mayor prioridad con coincidencia: 0=nombre_invitado, 1=nota, 2=placa, 3=id_invitado, 4=tipo */
+  mejorColumna: number;
+  /** Columna de menor prioridad necesaria para cubrir todos los términos */
+  peorColumna: number;
+  /** Suma de columnas de los términos coincidentes */
+  sumaColumnas: number;
+  /** Calidad de la frase completa en la mejor columna: 0=exacta, 1=prefijo, 2=inicio palabra, 3=contiene, 4=no contigua */
+  calidadFrase: number;
+  /** Suma de calidades individuales de cada término */
+  sumaCalidad: number;
+};
+
+const SEPARADOR_BUSQUEDA = /[^\p{L}\p{N}]/u;
+
+function calidadCoincidenciaEnCampo(campo: string, termino: string): number {
+  if (!campo || !termino) return -1;
+  if (campo === termino) return 0;
+  let idx = campo.indexOf(termino);
+  if (idx === -1) return -1;
+  if (idx === 0) return 1;
+  while (idx !== -1) {
+    if (SEPARADOR_BUSQUEDA.test(campo[idx - 1])) {
+      return 2;
+    }
+    idx = campo.indexOf(termino, idx + 1);
+  }
+  return 3;
+}
+
+function evaluarBusquedaNormalizada(
+  invitado: InvitadoBuscable,
+  normalizada: string,
+  tokens: readonly string[],
+): PuntajeBusquedaInvitado | null {
+  if (!tokens.length) {
+    return {
+      mejorColumna: 0,
+      peorColumna: 0,
+      sumaColumnas: 0,
+      calidadFrase: 0,
+      sumaCalidad: 0,
+    };
+  }
+
+  // Prioridad de columnas: nombre_invitado -> nota -> placa -> id_invitado -> tipo
+  const campos = [
+    normalizarBusquedaInvitado(invitado.nombre_invitado),
+    normalizarBusquedaInvitado(invitado.nota ?? ""),
+    normalizarBusquedaInvitado(invitado.placa ?? ""),
+    normalizarBusquedaInvitado(invitado.id_invitado ?? ""),
+    normalizarBusquedaInvitado(invitado.tipo ?? ""),
+  ];
+
+  let mejorColumna = campos.length;
+  let peorColumna = 0;
+  let sumaColumnas = 0;
+  let sumaCalidad = 0;
+
+  for (const token of tokens) {
+    let colEncontrada = -1;
+    let calidadEncontrada = 3;
+    for (let col = 0; col < campos.length; col += 1) {
+      const calidad = calidadCoincidenciaEnCampo(campos[col], token);
+      if (calidad !== -1) {
+        colEncontrada = col;
+        calidadEncontrada = calidad;
+        break;
+      }
+    }
+    if (colEncontrada === -1) return null;
+    if (colEncontrada < mejorColumna) mejorColumna = colEncontrada;
+    if (colEncontrada > peorColumna) peorColumna = colEncontrada;
+    sumaColumnas += colEncontrada;
+    sumaCalidad += calidadEncontrada;
+  }
+
+  const calidadFraseEnMejor = calidadCoincidenciaEnCampo(
+    campos[mejorColumna],
+    normalizada,
+  );
+
+  return {
+    mejorColumna,
+    peorColumna,
+    sumaColumnas,
+    calidadFrase: calidadFraseEnMejor === -1 ? 4 : calidadFraseEnMejor,
+    sumaCalidad,
+  };
+}
+
+export function puntajeBusquedaInvitado(
+  invitado: InvitadoBuscable,
+  consulta: string,
+): PuntajeBusquedaInvitado | null {
+  const normalizada = normalizarBusquedaInvitado(consulta);
+  if (!normalizada) {
+    return {
+      mejorColumna: 0,
+      peorColumna: 0,
+      sumaColumnas: 0,
+      calidadFrase: 0,
+      sumaCalidad: 0,
+    };
+  }
+  const tokens = normalizada.split(" ").filter(Boolean);
+  return evaluarBusquedaNormalizada(invitado, normalizada, tokens);
+}
+
+export function compararPuntajeBusquedaInvitado(
+  a: PuntajeBusquedaInvitado,
+  b: PuntajeBusquedaInvitado,
+): number {
+  if (a.mejorColumna !== b.mejorColumna) return a.mejorColumna - b.mejorColumna;
+  if (a.peorColumna !== b.peorColumna) return a.peorColumna - b.peorColumna;
+  if (a.sumaColumnas !== b.sumaColumnas) return a.sumaColumnas - b.sumaColumnas;
+  if (a.calidadFrase !== b.calidadFrase) return a.calidadFrase - b.calidadFrase;
+  return a.sumaCalidad - b.sumaCalidad;
+}
+
+export function buscarInvitadosPriorizados<T extends InvitadoBuscable>(
+  invitados: readonly T[],
+  consulta: string,
+): T[] {
+  const normalizada = normalizarBusquedaInvitado(consulta);
+  if (!normalizada) return [...invitados];
+  const tokens = normalizada.split(" ").filter(Boolean);
+  if (!tokens.length) return [...invitados];
+
+  const coincidencias: Array<{ item: T; puntaje: PuntajeBusquedaInvitado }> = [];
+  for (const item of invitados) {
+    const objetivo =
+      item.tipo === "Invitado" || item.tipo === "Proveedor"
+        ? item
+        : { ...item, tipo: tipoInvitadoEfectivo(item.tipo) };
+    const puntaje = evaluarBusquedaNormalizada(objetivo, normalizada, tokens);
+    if (puntaje !== null) {
+      coincidencias.push({ item, puntaje });
+    }
+  }
+
+  coincidencias.sort((a, b) => {
+    const byScore = compararPuntajeBusquedaInvitado(a.puntaje, b.puntaje);
+    if (byScore !== 0) return byScore;
+    return a.item.nombre_invitado.localeCompare(b.item.nombre_invitado, "es", {
+      sensitivity: "base",
+    });
+  });
+
+  return coincidencias.map((entry) => entry.item);
+}
+
 export function coincideBusquedaInvitado(
-  invitado: Pick<EventoInvitadoRow, "nombre_invitado" | "id_invitado" | "placa"> & {
-    tipo?: TipoInvitado | string | null;
-    nota?: string | null;
-  },
+  invitado: InvitadoBuscable,
   consulta: string,
 ): boolean {
-  const normalizada = normalizarBusquedaInvitado(consulta);
-  if (!normalizada) return true;
-  const tokens = normalizada.split(" ").filter(Boolean);
-  if (!tokens.length) return true;
-  const base = normalizarBusquedaInvitado(
-    [
-      invitado.nombre_invitado,
-      invitado.id_invitado ?? "",
-      invitado.placa ?? "",
-      invitado.tipo ?? "",
-      invitado.nota ?? "",
-    ].join(" "),
-  );
-  return tokens.every((token) => base.includes(token));
+  return puntajeBusquedaInvitado(invitado, consulta) !== null;
+}
+
+type InvitadoConGrupo = Pick<EventoInvitadoRow, "id" | "nombre_invitado"> & {
+  grupo?: string | null;
+};
+
+function claveGrupoInvitado(grupo: string | null | undefined): string {
+  return grupo ? normalizarBusquedaInvitado(grupo) : "";
+}
+
+export function expandirConGrupo<T extends InvitadoConGrupo>(
+  coincidencias: readonly T[],
+  todos: readonly T[],
+): T[] {
+  const porGrupo = new Map<string, T[]>();
+  for (const item of todos) {
+    const clave = claveGrupoInvitado(item.grupo);
+    if (!clave) continue;
+    const miembros = porGrupo.get(clave);
+    if (miembros) {
+      miembros.push(item);
+    } else {
+      porGrupo.set(clave, [item]);
+    }
+  }
+  if (!porGrupo.size) return [...coincidencias];
+  for (const [clave, miembros] of porGrupo) {
+    porGrupo.set(clave, ordenarInvitados(miembros));
+  }
+
+  const vistos = new Set<string>();
+  const resultado: T[] = [];
+  for (const item of coincidencias) {
+    if (vistos.has(item.id)) continue;
+    vistos.add(item.id);
+    resultado.push(item);
+  }
+  for (const item of coincidencias) {
+    const miembros = porGrupo.get(claveGrupoInvitado(item.grupo));
+    if (!miembros) continue;
+    for (const miembro of miembros) {
+      if (vistos.has(miembro.id)) continue;
+      vistos.add(miembro.id);
+      resultado.push(miembro);
+    }
+  }
+  return resultado;
 }
 
 export function invitadoAsistio(

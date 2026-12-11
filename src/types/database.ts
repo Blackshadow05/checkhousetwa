@@ -18,6 +18,7 @@ export type EventoInvitadoRow = {
   hora_ingreso: string | null;
   fecha_ingreso: string | null;
   ingreso_por: string | null;
+  grupo?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -33,6 +34,7 @@ export type EventoInvitadoInsert = {
   hora_ingreso?: string | null;
   fecha_ingreso?: string | null;
   ingreso_por?: string | null;
+  grupo?: string | null;
 };
 export type EventoEnlaceRow = {
   id: string;
