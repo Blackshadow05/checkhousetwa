@@ -23,7 +23,6 @@ import {
   invitadoAsistio,
   ordenarInvitados,
   tipoInvitadoEfectivo,
-  type TipoInvitado,
 } from "@/lib/eventos-invitados";
 import { fechaTexto } from "@/lib/fechas";
 import { preserveKeyboardFocus } from "@/lib/keyboard-focus";
@@ -36,7 +35,6 @@ const RELATIVE_TICK_MS = 15_000;
 const RECENT_THRESHOLD_MS = 45_000;
 
 type FiltroEstado = "todos" | "pendientes" | "ingresaron";
-type FiltroTipo = "todos" | TipoInvitado;
 
 type ApiVerResponse = {
   nombre_evento: string;
@@ -193,7 +191,6 @@ export function EventoPublicoView({
   );
   const [busqueda, setBusqueda] = useState("");
   const [filtro, setFiltro] = useState<FiltroEstado>("todos");
-  const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>("todos");
   const [revocado, setRevocado] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [syncError, setSyncError] = useState(false);
@@ -393,22 +390,8 @@ export function EventoPublicoView({
     ? Math.round((asistieronCount / totalInvitados) * 100)
     : 0;
 
-  const { invitadosTipoCount, proveedoresTipoCount } = useMemo(() => {
-    let inv = 0;
-    let prov = 0;
-    for (const item of invitados) {
-      if (tipoInvitadoEfectivo(item.tipo) === "Proveedor") prov += 1;
-      else inv += 1;
-    }
-    return { invitadosTipoCount: inv, proveedoresTipoCount: prov };
-  }, [invitados]);
-
-  const listaPorTipo = useMemo(() => {
-    if (filtroTipo === "todos") return invitados;
-    return invitados.filter(
-      (item) => tipoInvitadoEfectivo(item.tipo) === filtroTipo,
-    );
-  }, [invitados, filtroTipo]);
+  // Same filters as the app: only Todos / Pendientes / Ingresaron (no type filter).
+  const listaPorTipo = invitados;
 
   const totalPorTipo = listaPorTipo.length;
   const asistieronPorTipo = useMemo(
@@ -657,49 +640,8 @@ export function EventoPublicoView({
             </div>
           </div>
 
-          {hayBusqueda && filtroTipo !== "todos" && (
-            <p className={styles.searchScopeHint} role="status">
-              Buscando en invitados y proveedores
-            </p>
-          )}
-
           {!hayBusqueda && (
             <div className={styles.filtersStack}>
-              <div
-                className={styles.tipoFilterRow}
-                role="group"
-                aria-label="Filtrar por tipo"
-              >
-                <button
-                  type="button"
-                  className={styles.tipoFilterBtn}
-                  aria-pressed={filtroTipo === "todos"}
-                  onClick={() => setFiltroTipo("todos")}
-                >
-                  <span>Todos</span>
-                  <span className={styles.tipoFilterCount}>{totalInvitados}</span>
-                </button>
-                <button
-                  type="button"
-                  className={styles.tipoFilterBtn}
-                  aria-pressed={filtroTipo === "Invitado"}
-                  onClick={() => setFiltroTipo("Invitado")}
-                >
-                  <span>Invitados</span>
-                  <span className={styles.tipoFilterCount}>{invitadosTipoCount}</span>
-                </button>
-                <button
-                  type="button"
-                  className={styles.tipoFilterBtn}
-                  data-tipo="Proveedor"
-                  aria-pressed={filtroTipo === "Proveedor"}
-                  onClick={() => setFiltroTipo("Proveedor")}
-                >
-                  <span>Proveedores</span>
-                  <span className={styles.tipoFilterCount}>{proveedoresTipoCount}</span>
-                </button>
-              </div>
-
               <div
                 className={styles.segmented}
                 role="group"
@@ -758,9 +700,7 @@ export function EventoPublicoView({
                 {hayBusqueda
                   ? "Sin coincidencias"
                   : totalPorTipo === 0
-                    ? filtroTipo === "Proveedor"
-                      ? "Sin proveedores registrados"
-                      : "Sin invitados registrados"
+                    ? "Sin invitados registrados"
                     : filtro === "pendientes"
                       ? "Todos ingresaron"
                       : "Aún no hay ingresos"}
@@ -769,9 +709,7 @@ export function EventoPublicoView({
                 {hayBusqueda
                   ? `No encontramos «${busquedaLimpia}» en la lista de este evento.`
                   : totalPorTipo === 0
-                    ? filtroTipo === "Proveedor"
-                      ? "Aún no hay proveedores en este evento."
-                      : "Aún no hay invitados en este evento."
+                    ? "Aún no hay invitados en este evento."
                     : filtro === "pendientes"
                       ? "Ya se registró el ingreso de toda esta lista."
                       : "Los ingresos registrados en los puestos aparecerán aquí en vivo."}
@@ -794,7 +732,6 @@ export function EventoPublicoView({
                     className={styles.secondaryBtn}
                     onClick={() => {
                       setFiltro("todos");
-                      setFiltroTipo("todos");
                     }}
                   >
                     Ver todos ({totalInvitados})
