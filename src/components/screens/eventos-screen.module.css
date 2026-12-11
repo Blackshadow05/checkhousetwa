@@ -720,6 +720,15 @@
   letter-spacing: 0.03em;
 }
 
+.groupChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--foreground);
+  font-weight: 600;
+}
+
 .checkToggle {
   display: grid;
   place-items: center;

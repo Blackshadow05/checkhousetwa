@@ -25,7 +25,7 @@ const ENLACE_COLUMNS =
   "id, token, nombre_evento, fecha_evento, activo, expira_en, creado_por, created_at" as const;
 
 export const PUBLIC_GUEST_COLUMNS =
-  "id, nombre_invitado, placa, tipo, nota, hora_ingreso, fecha_ingreso, ingreso_por, updated_at" as const;
+  "id, nombre_invitado, placa, tipo, nota, hora_ingreso, fecha_ingreso, ingreso_por, grupo, updated_at" as const;
 
 export async function getEnlaceActivoPorEvento(
   client: EventosClient,

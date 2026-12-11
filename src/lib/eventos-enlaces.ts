@@ -20,6 +20,7 @@ export type InvitadoPublico = {
   hora_ingreso: string | null;
   fecha_ingreso: string | null;
   ingreso_por: string | null;
+  grupo?: string | null;
   updated_at: string;
 };
 

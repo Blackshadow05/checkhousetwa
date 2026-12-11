@@ -24,6 +24,7 @@ import {
   StickyNote,
   TriangleAlert,
   UserPlus,
+  Users,
   WifiOff,
   X,
 } from "lucide-react";
@@ -40,9 +41,10 @@ import { EventosExportSheet } from "@/components/screens/eventos-export-sheet";
 import { EventosShareSheet } from "@/components/screens/eventos-share-sheet";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import {
+  buscarInvitadosPriorizados,
   claveEvento,
-  coincideBusquedaInvitado,
   detectarDuplicadosInvitados,
+  expandirConGrupo,
   fechaIngresoActualCR,
   formatoHoraIngreso,
   horaIngresoActualCR,
@@ -220,7 +222,8 @@ function invitadoIgual(a: EventoInvitadoRow, b: EventoInvitadoRow): boolean {
     (a.nota ?? null) === (b.nota ?? null) &&
     a.hora_ingreso === b.hora_ingreso &&
     a.fecha_ingreso === b.fecha_ingreso &&
-    a.ingreso_por === b.ingreso_por
+    a.ingreso_por === b.ingreso_por &&
+    (a.grupo ?? null) === (b.grupo ?? null)
   );
 }
 
@@ -1954,14 +1957,13 @@ export function EventosScreen({
   const { listaPrincipal, listaIngresaronBusqueda, filtradosTotal } =
     useMemo(() => {
       if (hayBusqueda) {
+        const coincidencias = expandirConGrupo(
+          buscarInvitadosPriorizados(invitadosActivos, busquedaLimpia),
+          invitadosActivos,
+        );
         const pendientesMatch: EventoInvitadoRow[] = [];
         const ingresaronMatch: EventoInvitadoRow[] = [];
-        for (const item of invitadosActivos) {
-          const itemConTipo =
-            item.tipo === "Invitado" || item.tipo === "Proveedor"
-              ? item
-              : { ...item, tipo: tipoInvitadoEfectivo(item.tipo) };
-          if (!coincideBusquedaInvitado(itemConTipo, busquedaLimpia)) continue;
+        for (const item of coincidencias) {
           if (invitadoAsistio(item)) {
             ingresaronMatch.push(item);
           } else {
@@ -2014,10 +2016,12 @@ export function EventosScreen({
     const puestoDiferente = Boolean(
       asistio && invitado.ingreso_por && puestoInvitado !== config.ingresoPor,
     );
+    const grupoTexto = hayBusqueda ? invitado.grupo?.trim() ?? "" : "";
     const mostrarSublinea = Boolean(
       (asistio && (horaLabel || puestoDiferente)) ||
         invitado.id_invitado ||
-        invitado.placa,
+        invitado.placa ||
+        grupoTexto,
     );
 
     return (
@@ -2057,6 +2061,12 @@ export function EventosScreen({
               )}
               {invitado.placa && (
                 <span className={styles.plateChip}>{invitado.placa}</span>
+              )}
+              {grupoTexto && (
+                <span className={styles.groupChip}>
+                  <Users size={12} aria-hidden />
+                  Grupo de {grupoTexto}
+                </span>
               )}
             </span>
           )}
