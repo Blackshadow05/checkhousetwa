@@ -2337,6 +2337,8 @@ export function EventosScreen({
                   type="button"
                   className={styles.clearSearch}
                   aria-label="Limpiar búsqueda"
+                  // Clearing must not close the keyboard or leave search mode.
+                  data-preserve-keyboard
                   onClick={() => {
                     setBusqueda("");
                     searchInputRef.current?.focus();
@@ -2537,6 +2539,7 @@ export function EventosScreen({
                             <button
                               type="button"
                               className={styles.secondaryBtn}
+                              data-preserve-keyboard
                               onClick={() => {
                                 setBusqueda("");
                                 searchInputRef.current?.focus();
