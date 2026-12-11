@@ -46,7 +46,7 @@ import {
   detectarDuplicadosInvitados,
   expandirConGrupo,
   idsSugeridosPorGrupo,
-  quedanPendientesDelGrupo,
+  separarResultadosBusqueda,
   fechaIngresoActualCR,
   formatoHoraIngreso,
   horaIngresoActualCR,
@@ -473,6 +473,20 @@ export function EventosScreen({
   const [ultimaSyncIso, setUltimaSyncIso] = useState<string | null>(null);
   const [loadError, setLoadError] = useState("");
   const [busqueda, setBusqueda] = useState("");
+  // Guests checked in while the current search text was showing. They stay in
+  // place (not cleared, not moved) until the search text changes.
+  const [marcadosEnBusqueda, setMarcadosEnBusqueda] = useState<{
+    consulta: string;
+    ids: ReadonlySet<string>;
+  }>({ consulta: "", ids: new Set() });
+  const recordarMarcadoEnBusqueda = (id: string) => {
+    const consulta = busqueda.trim();
+    if (!consulta) return;
+    setMarcadosEnBusqueda((prev) => ({
+      consulta,
+      ids: new Set(prev.consulta === consulta ? [...prev.ids, id] : [id]),
+    }));
+  };
   const [filtro, setFiltro] = useState<FiltroEstado>("todos");
   const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>("todos");
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
@@ -1352,14 +1366,8 @@ export function EventosScreen({
           ingreso_por: null,
         };
 
-    // Keep the results when more people of the same group are still pending.
-    if (
-      nuevoEstado &&
-      busqueda.trim() &&
-      !quedanPendientesDelGrupo(invitado, listaPrincipal)
-    ) {
-      setBusqueda("");
-    }
+    // Keep the search and the row in place so the person does not vanish.
+    if (nuevoEstado) recordarMarcadoEnBusqueda(invitado.id);
 
     let undoToastId: number | null = null;
     if (nuevoEstado) {
@@ -1601,9 +1609,7 @@ export function EventosScreen({
           message: mensajeYaRegistrado(actualizado),
         });
       } else if (marcarIngreso === true) {
-        if (busqueda.trim() && !quedanPendientesDelGrupo(actualizado, listaPrincipal)) {
-          setBusqueda("");
-        }
+        recordarMarcadoEnBusqueda(actualizado.id);
         showToast({
           tone: "success",
           message: `Ingresó ${actualizado.nombre_invitado}`,
@@ -1968,15 +1974,13 @@ export function EventosScreen({
       if (hayBusqueda) {
         const directos = buscarInvitadosPriorizados(invitadosActivos, busquedaLimpia);
         const coincidencias = expandirConGrupo(directos, invitadosActivos);
-        const pendientesMatch: EventoInvitadoRow[] = [];
-        const ingresaronMatch: EventoInvitadoRow[] = [];
-        for (const item of coincidencias) {
-          if (invitadoAsistio(item)) {
-            ingresaronMatch.push(item);
-          } else {
-            pendientesMatch.push(item);
-          }
-        }
+        const { pendientes: pendientesMatch, ingresaron: ingresaronMatch } =
+          separarResultadosBusqueda(
+            coincidencias,
+            marcadosEnBusqueda.consulta === busquedaLimpia
+              ? marcadosEnBusqueda.ids
+              : new Set<string>(),
+          );
         return {
           listaPrincipal: pendientesMatch,
           listaIngresaronBusqueda: ingresaronMatch,
@@ -2002,6 +2006,7 @@ export function EventosScreen({
       filtro,
       hayBusqueda,
       busquedaLimpia,
+      marcadosEnBusqueda,
     ]);
 
   const activeSegmentIndex =
@@ -2603,7 +2608,7 @@ export function EventosScreen({
                             <>
                               {listaIngresaronBusqueda.length > 0 && (
                                 <p className={styles.listSectionHeading}>
-                                  Pendientes ({listaPrincipal.length})
+                                  Pendientes ({listaPrincipal.filter((item) => !invitadoAsistio(item)).length})
                                 </p>
                               )}
                               <ul className={styles.list}>

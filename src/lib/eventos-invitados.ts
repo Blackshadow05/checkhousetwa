@@ -390,18 +390,20 @@ export function idsSugeridosPorGrupo<T extends { id: string }>(
 }
 
 /**
- * After checking in `invitado`, keep the search open when other people of the
- * same group are still pending in the results, so they can be checked too.
+ * Splits search results into pending / already checked in. People checked in
+ * during the current search (`marcadosEnBusqueda`) stay in the pending list, in
+ * the same place, so the row does not jump away right after tapping its check.
  */
-export function quedanPendientesDelGrupo(
-  invitado: Pick<InvitadoConGrupo, "id"> & { grupo?: string | null },
-  pendientesEnResultados: ReadonlyArray<Pick<InvitadoConGrupo, "id"> & { grupo?: string | null }>,
-): boolean {
-  const clave = claveGrupoInvitado(invitado.grupo);
-  if (!clave) return false;
-  return pendientesEnResultados.some(
-    (item) => item.id !== invitado.id && claveGrupoInvitado(item.grupo) === clave,
-  );
+export function separarResultadosBusqueda<
+  T extends { id: string } & Pick<EventoInvitadoRow, "hora_ingreso" | "fecha_ingreso">,
+>(coincidencias: readonly T[], marcadosEnBusqueda: ReadonlySet<string>) {
+  const pendientes: T[] = [];
+  const ingresaron: T[] = [];
+  for (const item of coincidencias) {
+    if (invitadoAsistio(item) && !marcadosEnBusqueda.has(item.id)) ingresaron.push(item);
+    else pendientes.push(item);
+  }
+  return { pendientes, ingresaron };
 }
 
 export function invitadoAsistio(
