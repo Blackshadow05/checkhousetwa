@@ -1922,3 +1922,18 @@
 .resultsInner {
   min-width: 0;
 }
+
+/* Same-group people added to a search: they did not match the text. */
+.suggestionBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  width: fit-content;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--amber-bg, #fdf3dc);
+  color: var(--amber-text, #8a5a00);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
