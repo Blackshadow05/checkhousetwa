@@ -375,6 +375,35 @@ export function expandirConGrupo<T extends InvitadoConGrupo>(
   return resultado;
 }
 
+/**
+ * Ids that appear in the search only because they share a group with a direct
+ * match (shown as "Sugerencia").
+ */
+export function idsSugeridosPorGrupo<T extends { id: string }>(
+  directos: readonly T[],
+  expandidos: readonly T[],
+): Set<string> {
+  const directosIds = new Set(directos.map((item) => item.id));
+  return new Set(
+    expandidos.filter((item) => !directosIds.has(item.id)).map((item) => item.id),
+  );
+}
+
+/**
+ * After checking in `invitado`, keep the search open when other people of the
+ * same group are still pending in the results, so they can be checked too.
+ */
+export function quedanPendientesDelGrupo(
+  invitado: Pick<InvitadoConGrupo, "id"> & { grupo?: string | null },
+  pendientesEnResultados: ReadonlyArray<Pick<InvitadoConGrupo, "id"> & { grupo?: string | null }>,
+): boolean {
+  const clave = claveGrupoInvitado(invitado.grupo);
+  if (!clave) return false;
+  return pendientesEnResultados.some(
+    (item) => item.id !== invitado.id && claveGrupoInvitado(item.grupo) === clave,
+  );
+}
+
 export function invitadoAsistio(
   invitado: Pick<EventoInvitadoRow, "hora_ingreso" | "fecha_ingreso">,
 ): boolean {

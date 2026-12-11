@@ -45,6 +45,8 @@ import {
   claveEvento,
   detectarDuplicadosInvitados,
   expandirConGrupo,
+  idsSugeridosPorGrupo,
+  quedanPendientesDelGrupo,
   fechaIngresoActualCR,
   formatoHoraIngreso,
   horaIngresoActualCR,
@@ -1350,7 +1352,12 @@ export function EventosScreen({
           ingreso_por: null,
         };
 
-    if (nuevoEstado && busqueda.trim()) {
+    // Keep the results when more people of the same group are still pending.
+    if (
+      nuevoEstado &&
+      busqueda.trim() &&
+      !quedanPendientesDelGrupo(invitado, listaPrincipal)
+    ) {
       setBusqueda("");
     }
 
@@ -1594,7 +1601,9 @@ export function EventosScreen({
           message: mensajeYaRegistrado(actualizado),
         });
       } else if (marcarIngreso === true) {
-        if (busqueda.trim()) setBusqueda("");
+        if (busqueda.trim() && !quedanPendientesDelGrupo(actualizado, listaPrincipal)) {
+          setBusqueda("");
+        }
         showToast({
           tone: "success",
           message: `Ingresó ${actualizado.nombre_invitado}`,
@@ -1954,13 +1963,11 @@ export function EventosScreen({
 
   // Global search across ALL event records (Invitado + Proveedor) when searching;
   // combined Tipo + Status filters otherwise
-  const { listaPrincipal, listaIngresaronBusqueda, filtradosTotal } =
+  const { listaPrincipal, listaIngresaronBusqueda, filtradosTotal, sugeridosIds } =
     useMemo(() => {
       if (hayBusqueda) {
-        const coincidencias = expandirConGrupo(
-          buscarInvitadosPriorizados(invitadosActivos, busquedaLimpia),
-          invitadosActivos,
-        );
+        const directos = buscarInvitadosPriorizados(invitadosActivos, busquedaLimpia);
+        const coincidencias = expandirConGrupo(directos, invitadosActivos);
         const pendientesMatch: EventoInvitadoRow[] = [];
         const ingresaronMatch: EventoInvitadoRow[] = [];
         for (const item of coincidencias) {
@@ -1974,6 +1981,7 @@ export function EventosScreen({
           listaPrincipal: pendientesMatch,
           listaIngresaronBusqueda: ingresaronMatch,
           filtradosTotal: pendientesMatch.length + ingresaronMatch.length,
+          sugeridosIds: idsSugeridosPorGrupo(directos, coincidencias),
         };
       }
 
@@ -1986,6 +1994,7 @@ export function EventosScreen({
         listaPrincipal: filtrados,
         listaIngresaronBusqueda: [] as EventoInvitadoRow[],
         filtradosTotal: filtrados.length,
+        sugeridosIds: new Set<string>(),
       };
     }, [
       invitadosActivos,
@@ -2017,6 +2026,7 @@ export function EventosScreen({
       asistio && invitado.ingreso_por && puestoInvitado !== config.ingresoPor,
     );
     const grupoTexto = hayBusqueda ? invitado.grupo?.trim() ?? "" : "";
+    const esSugerencia = sugeridosIds.has(invitado.id);
     const mostrarSublinea = Boolean(
       (asistio && (horaLabel || puestoDiferente)) ||
         invitado.id_invitado ||
@@ -2029,6 +2039,7 @@ export function EventosScreen({
         key={invitado.id}
         className={styles.guestRow}
         data-checked={asistio ? "true" : undefined}
+        data-suggested={esSugerencia ? "true" : undefined}
         data-preserve-keyboard={searchMode ? "" : undefined}
       >
         <button
@@ -2038,9 +2049,16 @@ export function EventosScreen({
         >
           <span className={styles.guestTitleBlock}>
             <span className={styles.guestName}>{invitado.nombre_invitado}</span>
-            <span className={styles.guestTipo} data-tipo={tipo}>
-              {tipo}
-            </span>
+            {esSugerencia ? (
+              <span className={styles.suggestionBadge}>
+                <Users size={11} aria-hidden />
+                Sugerencia
+              </span>
+            ) : (
+              <span className={styles.guestTipo} data-tipo={tipo}>
+                {tipo}
+              </span>
+            )}
           </span>
           {mostrarSublinea && (
             <span className={styles.guestMeta}>

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { buscarInvitadosPriorizados, expandirConGrupo } from "../src/lib/eventos-invitados.ts";
+import { buscarInvitadosPriorizados, expandirConGrupo, idsSugeridosPorGrupo, quedanPendientesDelGrupo } from "../src/lib/eventos-invitados.ts";
 
 // Caso de la Vista en vivo: "Ang" coincide con nombres y con notas.
 const invitados = [
@@ -15,4 +15,19 @@ assert.deepEqual(nombres.slice(0, 2), ["Angelica Esquivel Duran", "Angelica Lope
 assert.ok(!nombres.includes("Pedro Mora"));
 const conGrupo = expandirConGrupo(buscarInvitadosPriorizados(invitados, "Ang"), invitados);
 assert.equal(conGrupo[0].nombre_invitado, "Angelica Esquivel Duran");
+
+const directos = buscarInvitadosPriorizados(invitados, "Pedro");
+const expandidos = expandirConGrupo(directos, invitados);
+assert.equal(idsSugeridosPorGrupo(directos, expandidos).size, 0, "sin grupo no hay sugerencias");
+const grupoInv = [
+  { id: "a", nombre_invitado: "Luis Mora", id_invitado: null, placa: null, tipo: "Invitado", nota: null, grupo: "Familia Mora" },
+  { id: "b", nombre_invitado: "Carla Soto", id_invitado: null, placa: null, tipo: "Invitado", nota: null, grupo: "familia mora" },
+  { id: "c", nombre_invitado: "Rita Vega", id_invitado: null, placa: null, tipo: "Invitado", nota: null, grupo: null },
+];
+const d2 = buscarInvitadosPriorizados(grupoInv, "Luis");
+const e2 = expandirConGrupo(d2, grupoInv);
+assert.deepEqual([...idsSugeridosPorGrupo(d2, e2)], ["b"], "Carla es sugerencia por el grupo");
+assert.equal(quedanPendientesDelGrupo(grupoInv[0], e2), true, "queda Carla pendiente: mantener búsqueda");
+assert.equal(quedanPendientesDelGrupo(grupoInv[0], [grupoInv[0]]), false, "solo él: limpiar búsqueda");
+assert.equal(quedanPendientesDelGrupo(grupoInv[2], grupoInv), false, "sin grupo: limpiar búsqueda");
 console.log("test-eventos-busqueda: OK");
