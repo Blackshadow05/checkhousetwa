@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { buscarInvitadosPriorizados, expandirConGrupo, idsSugeridosPorGrupo, quedanPendientesDelGrupo } from "../src/lib/eventos-invitados.ts";
+import { buscarInvitadosPriorizados, expandirConGrupo, idsSugeridosPorGrupo, separarResultadosBusqueda } from "../src/lib/eventos-invitados.ts";
 
 // Caso de la Vista en vivo: "Ang" coincide con nombres y con notas.
 const invitados = [
@@ -27,7 +27,16 @@ const grupoInv = [
 const d2 = buscarInvitadosPriorizados(grupoInv, "Luis");
 const e2 = expandirConGrupo(d2, grupoInv);
 assert.deepEqual([...idsSugeridosPorGrupo(d2, e2)], ["b"], "Carla es sugerencia por el grupo");
-assert.equal(quedanPendientesDelGrupo(grupoInv[0], e2), true, "queda Carla pendiente: mantener búsqueda");
-assert.equal(quedanPendientesDelGrupo(grupoInv[0], [grupoInv[0]]), false, "solo él: limpiar búsqueda");
-assert.equal(quedanPendientesDelGrupo(grupoInv[2], grupoInv), false, "sin grupo: limpiar búsqueda");
+
+// Al marcar a alguien durante la búsqueda se queda en su lugar (no se mueve ni desaparece).
+const lista = [
+  { id: "p1", hora_ingreso: null, fecha_ingreso: null },
+  { id: "p2", hora_ingreso: "19:40", fecha_ingreso: "2026-12-10" }, // marcado ahora
+  { id: "p3", hora_ingreso: "18:00", fecha_ingreso: "2026-12-10" }, // ya había ingresado
+];
+const conMarcado = separarResultadosBusqueda(lista, new Set(["p2"]));
+assert.deepEqual(conMarcado.pendientes.map((i) => i.id), ["p1", "p2"], "el recién marcado se queda en su lugar");
+assert.deepEqual(conMarcado.ingresaron.map((i) => i.id), ["p3"]);
+const otraBusqueda = separarResultadosBusqueda(lista, new Set());
+assert.deepEqual(otraBusqueda.ingresaron.map((i) => i.id), ["p2", "p3"], "con otra búsqueda pasa a Ya ingresaron");
 console.log("test-eventos-busqueda: OK");
