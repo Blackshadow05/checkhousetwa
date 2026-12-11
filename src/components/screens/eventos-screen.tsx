@@ -56,6 +56,7 @@ import {
   invitadoAsistio,
   limpiarNotaInvitado,
   normalizarIngresoPor,
+  ordenarIngresadosPorLlegada,
   ordenarInvitados,
   TIPO_INVITADO_OPCIONES,
   tipoInvitadoEfectivo,
@@ -1994,10 +1995,14 @@ export function EventosScreen({
         if (filtro === "ingresaron") return invitadoAsistio(item);
         return true;
       });
+      const ordenados =
+        filtro === "ingresaron"
+          ? ordenarIngresadosPorLlegada(filtrados)
+          : filtrados;
       return {
-        listaPrincipal: filtrados,
+        listaPrincipal: ordenados,
         listaIngresaronBusqueda: [] as EventoInvitadoRow[],
-        filtradosTotal: filtrados.length,
+        filtradosTotal: ordenados.length,
         sugeridosIds: new Set<string>(),
       };
     }, [

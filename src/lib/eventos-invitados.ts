@@ -420,6 +420,94 @@ export function ordenarInvitados<T extends Pick<EventoInvitadoRow, "nombre_invit
   );
 }
 
+type InvitadoConLlegada = Pick<
+  EventoInvitadoRow,
+  "nombre_invitado" | "fecha_ingreso" | "hora_ingreso"
+> & {
+  updated_at?: string | null;
+};
+
+function fechaIngresoComparable(fecha: string | null | undefined): string {
+  const limpia = fecha?.trim() ?? "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(limpia) ? limpia : "";
+}
+
+function horaIngresoSegundos(hora: string | null | undefined): number {
+  if (!hora) return -1;
+  const match = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/.exec(hora.trim());
+  if (!match) return -1;
+  const horas = Number(match[1]);
+  const minutos = Number(match[2]);
+  const segundos = match[3] ? Number(match[3]) : 0;
+  const fraccion = match[4] ? Number(`0.${match[4]}`) : 0;
+  if (
+    horas < 0 ||
+    horas > 23 ||
+    minutos < 0 ||
+    minutos > 59 ||
+    segundos < 0 ||
+    segundos > 59
+  ) {
+    return -1;
+  }
+  return horas * 3600 + minutos * 60 + segundos + fraccion;
+}
+
+function subMilisegundosIso(iso: string): number {
+  const match = /\.(\d+)/.exec(iso);
+  if (!match) return 0;
+  return Number(match[1].padEnd(9, "0").slice(3, 9));
+}
+
+function compararUpdatedAtDesc(
+  aIso: string | null | undefined,
+  bIso: string | null | undefined,
+): number {
+  const aMs = aIso ? Date.parse(aIso) : Number.NaN;
+  const bMs = bIso ? Date.parse(bIso) : Number.NaN;
+  const aValido = !Number.isNaN(aMs);
+  const bValido = !Number.isNaN(bMs);
+  if (aValido !== bValido) return bValido ? 1 : -1;
+  if (aValido && bValido) {
+    if (bMs !== aMs) return bMs - aMs;
+    if (aIso && bIso) {
+      const diffSubMs = subMilisegundosIso(bIso) - subMilisegundosIso(aIso);
+      if (diffSubMs !== 0) return diffSubMs;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Ordena a los invitados que ya ingresaron por orden de llegada, del más reciente
+ * al más antiguo (`fecha_ingreso` + `hora_ingreso`), desempatando por `updated_at`
+ * y finalmente por `nombre_invitado`.
+ */
+export function ordenarIngresadosPorLlegada<T extends InvitadoConLlegada>(
+  invitados: readonly T[],
+): T[] {
+  return [...invitados].sort((a, b) => {
+    const fechaA = fechaIngresoComparable(a.fecha_ingreso);
+    const fechaB = fechaIngresoComparable(b.fecha_ingreso);
+    if (fechaA !== fechaB) {
+      return fechaB.localeCompare(fechaA);
+    }
+
+    const horaA = horaIngresoSegundos(a.hora_ingreso);
+    const horaB = horaIngresoSegundos(b.hora_ingreso);
+    if (horaA !== horaB) {
+      return horaB - horaA;
+    }
+
+    const porUpdated = compararUpdatedAtDesc(a.updated_at, b.updated_at);
+    if (porUpdated !== 0) return porUpdated;
+
+    return a.nombre_invitado.localeCompare(b.nombre_invitado, "es", {
+      sensitivity: "base",
+    });
+  });
+}
+
 function firmaInvitado(
   item: Pick<InvitadoEscaneadoBase, "nombre_invitado" | "id_invitado">,
 ): string {

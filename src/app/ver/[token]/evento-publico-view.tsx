@@ -21,6 +21,7 @@ import {
   formatoHoraIngreso,
   horaIngresoActualCR,
   invitadoAsistio,
+  ordenarIngresadosPorLlegada,
   ordenarInvitados,
   tipoInvitadoEfectivo,
 } from "@/lib/eventos-invitados";
@@ -431,10 +432,14 @@ export function EventoPublicoView({
         if (filtro === "ingresaron") return invitadoAsistio(item);
         return true;
       });
+      const ordenados =
+        filtro === "ingresaron"
+          ? ordenarIngresadosPorLlegada(filtrados)
+          : filtrados;
       return {
-        listaPrincipal: filtrados,
+        listaPrincipal: ordenados,
         listaIngresaronBusqueda: [] as InvitadoPublico[],
-        filtradosTotal: filtrados.length,
+        filtradosTotal: ordenados.length,
       };
     }, [invitados, listaPorTipo, filtro, hayBusqueda, busquedaLimpia]);
 
