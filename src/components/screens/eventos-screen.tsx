@@ -3,17 +3,24 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import {
+  ArrowRight,
+  BriefcaseBusiness,
   CalendarCheck2,
+  CalendarDays,
   CalendarPlus,
+  CarFront,
   Check,
   ChevronDown,
+  Clock3,
   Download,
+  IdCard,
   LoaderCircle,
   MapPin,
   MoreHorizontal,
@@ -24,6 +31,7 @@ import {
   StickyNote,
   TriangleAlert,
   UserPlus,
+  UserRound,
   Users,
   WifiOff,
   X,
@@ -100,7 +108,7 @@ type DuplicadoWalkInState = {
 
 type ToastState = {
   id: number;
-  tone: "success" | "error";
+  tone: "success" | "error" | "pending";
   message: string;
   undoInvitado?: EventoInvitadoRow;
 };
@@ -305,9 +313,76 @@ function clasificarBusquedaWalkIn(consulta: string): {
   return { nombre: texto, id: "", placa: "" };
 }
 
+function TipoPersona({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: TipoInvitado;
+  onChange: (tipo: TipoInvitado) => void;
+  disabled: boolean;
+}) {
+  const name = useId();
+  return (
+    <div className={styles.sheetField}>
+      <span>Tipo</span>
+      <div className={styles.tipoGrid} role="radiogroup" aria-label="Tipo de persona">
+        {TIPO_INVITADO_OPCIONES.map((tipo) => (
+          <label key={tipo} className={styles.tipoChoice}>
+            <input
+              name={name}
+              type="radio"
+              checked={value === tipo}
+              disabled={disabled}
+              onChange={() => onChange(tipo)}
+            />
+            {tipo === "Invitado" ? (
+              <UserRound size={17} aria-hidden />
+            ) : (
+              <BriefcaseBusiness size={17} aria-hidden />
+            )}
+            {tipo}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Puestos({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: IngresoPorOpcion | "";
+  onChange: (puesto: IngresoPorOpcion) => void;
+  disabled?: boolean;
+}) {
+  const name = useId();
+  return (
+    <div className={styles.gateGrid} role="radiogroup" aria-label="Puesto de ingreso">
+      {INGRESO_POR_OPCIONES.map((puesto) => (
+        <label key={puesto} className={styles.gateChip}>
+          <input
+            type="radio"
+            name={name}
+            checked={value === puesto}
+            disabled={disabled}
+            onChange={() => onChange(puesto)}
+          />
+          <MapPin size={17} aria-hidden />
+          {puesto}
+        </label>
+      ))}
+    </div>
+  );
+}
+
 function SelectorEventoForm({
   eventos,
   loadingEventos,
+  online,
+  loadError,
   hoyCR,
   selectedEventoClave,
   onSelectEvento,
@@ -319,6 +394,8 @@ function SelectorEventoForm({
 }: {
   eventos: EventoResumen[];
   loadingEventos: boolean;
+  online: boolean;
+  loadError: string;
   hoyCR: string;
   selectedEventoClave: string;
   onSelectEvento: (clave: string) => void;
@@ -328,15 +405,13 @@ function SelectorEventoForm({
   onConfirm: () => void;
   onOpenAgregarEvento?: () => void;
 }) {
+  const name = useId();
   return (
     <div className={styles.setupStack}>
-      <div className={styles.setupCard}>
-        <div className={styles.setupHeader}>
-          <h2>Elige el evento</h2>
-          <span className={styles.setupStep}>1</span>
-        </div>
-        {loadingEventos && !eventos.length ? (
-          <div className={styles.skeletonCard} aria-label="Cargando eventos">
+      <div className={styles.setupField}>
+        {eventos.length > 0 && <h2>Elige el evento</h2>}
+        {online && loadingEventos && !eventos.length ? (
+          <div className={styles.skeletonCard} role="status" aria-label="Cargando eventos">
             <div className={styles.skeletonRow}>
               <div className={styles.skeletonBody}>
                 <div className={styles.skeletonLine} />
@@ -351,9 +426,19 @@ function SelectorEventoForm({
             </div>
           </div>
         ) : eventos.length === 0 ? (
-          <div className={styles.setupEmpty}>
-            <p>Todavía no hay eventos cargados.</p>
-            {onOpenAgregarEvento && (
+          <div className={styles.emptyCard}>
+            <span className={styles.emptyIcon} aria-hidden>
+              {online ? <CalendarDays size={26} /> : <WifiOff size={26} />}
+            </span>
+            <h2>
+              {!online ? "Sin eventos guardados" : loadError ? "Eventos no disponibles" : "Aún no hay eventos"}
+            </h2>
+            <p>
+              {!online
+                ? "Conéctate para consultar los eventos en este dispositivo."
+                : loadError || "Crea un evento y carga su lista para empezar a registrar ingresos."}
+            </p>
+            {online && !loadError && onOpenAgregarEvento && (
               <button
                 type="button"
                 className={styles.primaryBtn}
@@ -373,77 +458,60 @@ function SelectorEventoForm({
             {eventos.map((ev) => {
               const selected = selectedEventoClave === ev.clave;
               const esHoy = ev.fecha_evento === hoyCR;
+              const [dia, mes, anio] = fechaCorta(ev.fecha_evento, hoyCR).split(" ");
               return (
-                <button
-                  key={ev.clave}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  className={styles.eventOption}
-                  data-selected={selected ? "true" : undefined}
-                  onClick={() => onSelectEvento(ev.clave)}
-                >
+                <label key={ev.clave} className={styles.eventOption}>
+                  <input
+                    type="radio"
+                    name={name}
+                    checked={selected}
+                    onChange={() => onSelectEvento(ev.clave)}
+                  />
+                  <span className={styles.eventDate} aria-hidden>
+                    <span>{mes}</span>
+                    <strong>{dia}</strong>
+                    {anio && <span>{anio}</span>}
+                  </span>
                   <span className={styles.eventOptionBody}>
+                    <span className="sr-only">{fechaTexto(ev.fecha_evento, hoyCR)}</span>
                     <span className={styles.eventOptionTitleRow}>
                       <strong>{ev.nombre_evento}</strong>
                       {esHoy && <span className={styles.todayBadge}>Hoy</span>}
                     </span>
                     <span className={styles.eventOptionMeta}>
-                      {fechaTexto(ev.fecha_evento, hoyCR)} · {ev.asistieron}/{ev.total} ingresaron
-                      {typeof ev.proveedoresTotal === "number" && ev.proveedoresTotal > 0
-                        ? ` · ${ev.proveedoresTotal} ${ev.proveedoresTotal === 1 ? "prov." : "provs."}`
-                        : ""}
+                      Ingresaron {ev.asistieron} de {ev.total}
+                      {!!ev.proveedoresTotal && (
+                        <span>Incluye {ev.proveedoresTotal} {ev.proveedoresTotal === 1 ? "proveedor" : "proveedores"}</span>
+                      )}
                     </span>
                   </span>
                   <span className={styles.optionCheck} aria-hidden>
                     {selected && <Check size={14} strokeWidth={3} />}
                   </span>
-                </button>
+                </label>
               );
             })}
           </div>
         )}
       </div>
 
-      <div className={styles.setupCard}>
-        <div className={styles.setupHeader}>
-          <h2>¿Por dónde ingresan?</h2>
-          <span className={styles.setupStep}>2</span>
-        </div>
-        <div
-          className={styles.gateGrid}
-          role="radiogroup"
-          aria-label="Puesto de ingreso"
-        >
-          {INGRESO_POR_OPCIONES.map((opcion) => {
-            const selected = selectedIngreso === opcion;
-            return (
-              <button
-                key={opcion}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                className={styles.gateChip}
-                data-selected={selected ? "true" : undefined}
-                onClick={() => onSelectIngreso(opcion)}
-              >
-                <MapPin size={15} aria-hidden />
-                {opcion}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <button
-        type="button"
-        className={styles.primaryBtn}
-        disabled={!selectedEventoClave || !selectedIngreso}
-        onClick={onConfirm}
-      >
-        <Check size={19} aria-hidden />
-        {confirmLabel}
-      </button>
+      {eventos.length > 0 && (
+        <>
+          <div className={styles.setupField}>
+            <h2>Puesto de ingreso</h2>
+            <Puestos value={selectedIngreso} onChange={onSelectIngreso} />
+          </div>
+          <button
+            type="button"
+            className={styles.primaryBtn}
+            disabled={!eventos.some((ev) => ev.clave === selectedEventoClave) || !selectedIngreso}
+            onClick={onConfirm}
+          >
+            {confirmLabel}
+            <ArrowRight size={18} aria-hidden />
+          </button>
+        </>
+      )}
     </div>
   );
 }
@@ -466,13 +534,14 @@ export function EventosScreen({
     () => EMPTY_CONFIG,
   );
   const [eventos, setEventos] = useState<EventoResumen[]>([]);
-  const [loadingEventos, setLoadingEventos] = useState(false);
+  const [loadingEventos, setLoadingEventos] = useState(true);
   const [invitados, setInvitados] = useState<EventoInvitadoRow[]>([]);
   const [invitadosClave, setInvitadosClave] = useState("");
   const [loadingInvitados, setLoadingInvitados] = useState(false);
   const [cached, setCached] = useState(false);
   const [ultimaSyncIso, setUltimaSyncIso] = useState<string | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [eventosError, setEventosError] = useState("");
   const [busqueda, setBusqueda] = useState("");
   // Guests checked in while the current search text was showing. They stay in
   // place (not cleared, not moved) until the search text changes.
@@ -549,7 +618,7 @@ export function EventosScreen({
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const screenRef = useRef<HTMLElement>(null);
-  // While the search field has focus the list becomes a full-screen search:
+  // On touch screens the focused field opens full-screen search:
   // the header and filters hide, the field docks above the keyboard and the
   // results fill the space above it (best match closest to the thumb).
   const [searchMode, setSearchMode] = useState(false);
@@ -664,10 +733,10 @@ export function EventosScreen({
     try {
       const result = await fetchEventosResumen();
       if (result.error) {
-        if (!silent) setLoadError(result.error);
+        if (!silent) setEventosError(result.error);
       } else {
         setEventos(result.eventos);
-        if (!silent) setLoadError("");
+        setEventosError("");
         void idbPut(IDB_STORES.snapshots, {
           id: RESUMEN_SNAPSHOT_ID,
           eventos: result.eventos,
@@ -675,7 +744,7 @@ export function EventosScreen({
         }).catch(() => {});
       }
     } catch {
-      if (!silent) setLoadError("No se pudieron cargar los eventos.");
+      if (!silent) setEventosError("No se pudieron cargar los eventos.");
     } finally {
       if (!silent) setLoadingEventos(false);
       fetchingEventos.current = false;
@@ -1370,14 +1439,10 @@ export function EventosScreen({
     // Keep the search and the row in place so the person does not vanish.
     if (nuevoEstado) recordarMarcadoEnBusqueda(invitado.id);
 
-    let undoToastId: number | null = null;
-    if (nuevoEstado) {
-      undoToastId = showToast({
-        tone: "success",
-        message: `Ingresó ${invitado.nombre_invitado}`,
-        undoInvitado: optimista,
-      });
-    }
+    const pendingToastId = showToast({
+      tone: "pending",
+      message: nuevoEstado ? "Registrando ingreso…" : "Anulando ingreso…",
+    });
 
     marcarPendiente(invitado.id);
     setInvitados((prev) =>
@@ -1410,16 +1475,13 @@ export function EventosScreen({
           tone: "error",
           message: mensajeYaRegistrado(actual),
         });
-      } else if (nuevoEstado && undoToastId !== null) {
-        setToast((current) =>
-          current?.id === undoToastId
-            ? { ...current, undoInvitado: actual }
-            : current,
-        );
-      } else if (!nuevoEstado) {
+      } else if (pendingToastId === toastSeqRef.current) {
         showToast({
           tone: "success",
-          message: `Se quitó el ingreso de ${actual.nombre_invitado}`,
+          message: nuevoEstado
+            ? `Ingresó ${actual.nombre_invitado}`
+            : `Se quitó el ingreso de ${actual.nombre_invitado}`,
+          undoInvitado: nuevoEstado ? actual : undefined,
         });
       }
     } catch {
@@ -1437,7 +1499,7 @@ export function EventosScreen({
 
   useEffect(() => {
     const screen = screenRef.current;
-    if (!searchMode || !screen) return;
+    if (!active || !configurado || !searchMode || !screen) return;
     const viewport = window.visualViewport;
     const root = document.documentElement;
     // The app header and bottom navigation are useless while searching, and on
@@ -1445,6 +1507,7 @@ export function EventosScreen({
     root.dataset.eventosSearch = "";
     let frame = 0;
     let keyboardSeen = false;
+    const dock = searchInputRef.current?.closest<HTMLElement>(`.${styles.searchSticky}`);
     const update = () => {
       if (frame) return;
       frame = requestAnimationFrame(() => {
@@ -1454,7 +1517,6 @@ export function EventosScreen({
         // viewport (what is on screen above the keyboard) sits at offsetTop.
         const top = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
         const visible = Math.round(viewport ? viewport.height : window.innerHeight);
-        const dock = searchInputRef.current?.closest<HTMLElement>(`.${styles.searchSticky}`);
         screen.style.setProperty("--ev-search-top", `${top}px`);
         screen.style.setProperty("--ev-search-vh", `${visible}px`);
         if (dock) screen.style.setProperty("--ev-dock-h", `${dock.offsetHeight}px`);
@@ -1465,6 +1527,8 @@ export function EventosScreen({
       });
     };
     const resetAltura = () => { alturaCompletaVentana = 0; update(); };
+    const observer = new ResizeObserver(update);
+    if (dock) observer.observe(dock);
     update();
     viewport?.addEventListener("resize", update);
     viewport?.addEventListener("scroll", update);
@@ -1473,6 +1537,7 @@ export function EventosScreen({
     window.addEventListener("orientationchange", resetAltura);
     return () => {
       cancelAnimationFrame(frame);
+      observer.disconnect();
       viewport?.removeEventListener("resize", update);
       viewport?.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
@@ -1483,7 +1548,7 @@ export function EventosScreen({
       screen.style.removeProperty("--ev-search-vh");
       screen.style.removeProperty("--ev-dock-h");
     };
-  }, [searchMode]);
+  }, [active, configurado, searchMode]);
 
   const abrirEdicion = (invitado: EventoInvitadoRow) => {
     setEditando(invitado);
@@ -2014,11 +2079,10 @@ export function EventosScreen({
       marcadosEnBusqueda,
     ]);
 
-  const activeSegmentIndex =
-    filtro === "todos" ? "0" : filtro === "pendientes" ? "1" : "2";
   const esEventoHoy = config.fechaEvento === hoyCR;
   const syncTimeLabel = formatSyncTime(ultimaSyncIso);
   const savingNuevo = savingNuevoMode !== null || resolviendoDuplicadoId !== null;
+  const listaDisponible = configurado && invitadosClave === eventoSeleccionadoClave;
   const esperandoPrimerCargaEvento =
     Boolean(eventoSeleccionadoClave) &&
     online &&
@@ -2037,12 +2101,8 @@ export function EventosScreen({
     );
     const grupoTexto = hayBusqueda ? invitado.grupo?.trim() ?? "" : "";
     const esSugerencia = sugeridosIds.has(invitado.id);
-    const mostrarSublinea = Boolean(
-      (asistio && (horaLabel || puestoDiferente)) ||
-        invitado.id_invitado ||
-        invitado.placa ||
-        grupoTexto,
-    );
+    const iniciales = invitado.nombre_invitado.trim().split(/\s+/, 2)
+      .map((parte) => parte.charAt(0)).join("").toUpperCase();
 
     return (
       <li
@@ -2055,40 +2115,55 @@ export function EventosScreen({
         <button
           type="button"
           className={styles.guestMain}
+          aria-haspopup="dialog"
           onClick={() => abrirEdicion(invitado)}
         >
-          <span className={styles.guestTitleBlock}>
-            <span className={styles.guestName}>{invitado.nombre_invitado}</span>
-            {esSugerencia ? (
-              <span className={styles.suggestionBadge}>
-                <Users size={11} aria-hidden />
-                Sugerencia
-              </span>
-            ) : (
-              <span className={styles.guestTipo} data-tipo={tipo}>
-                {tipo}
-              </span>
-            )}
+          <span
+            className={styles.avatar}
+            data-tone={(iniciales.charCodeAt(1) || iniciales.charCodeAt(0)) % 4}
+            aria-hidden
+          >
+            {tipo === "Proveedor" ? <BriefcaseBusiness size={18} /> : iniciales}
           </span>
-          {mostrarSublinea && (
+          <span className={styles.guestBody}>
+            <span className={styles.guestName}>{invitado.nombre_invitado}</span>
             <span className={styles.guestMeta}>
-              {asistio && horaLabel && (
-                <span className={styles.checkedTime}>
-                  <Check size={13} strokeWidth={2.75} aria-hidden />
-                  {horaLabel}
+              {esSugerencia && (
+                <span className={styles.suggestionBadge}>
+                  <Users size={13} aria-hidden />
+                  Sugerencia
                 </span>
               )}
-              {puestoDiferente && (
+              {tipo === "Proveedor" && (
+                <span className={styles.guestTipo} data-tipo={tipo}>{tipo}</span>
+              )}
+              {busy ? (
+                <span>Guardando…</span>
+              ) : asistio ? (
+                <span className={styles.checkedTime}>
+                  <Clock3 size={13} aria-hidden />
+                  {horaLabel || "Ingresó"}
+                </span>
+              ) : (
+                <span className={styles.pendingLabel}>Pendiente</span>
+              )}
+              {puestoDiferente && !busy && (
                 <span className={styles.otherGate}>
-                  <MapPin size={11} aria-hidden />
+                  <MapPin size={13} aria-hidden />
                   {invitado.ingreso_por}
                 </span>
               )}
               {invitado.id_invitado && (
-                <span className={styles.metaId}>{invitado.id_invitado}</span>
+                <span className={styles.metaId}>
+                  <IdCard size={14} aria-hidden />
+                  <span className="sr-only">Cédula </span>{invitado.id_invitado}
+                </span>
               )}
               {invitado.placa && (
-                <span className={styles.plateChip}>{invitado.placa}</span>
+                <span className={styles.plateChip}>
+                  <CarFront size={14} aria-hidden />
+                  <span className="sr-only">Placa </span>{invitado.placa}
+                </span>
               )}
               {grupoTexto && (
                 <span className={styles.groupChip}>
@@ -2097,13 +2172,13 @@ export function EventosScreen({
                 </span>
               )}
             </span>
-          )}
-          {notaTexto && (
-            <span className={styles.guestNote}>
-              <StickyNote size={11} aria-hidden />
-              <span>{notaTexto}</span>
-            </span>
-          )}
+            {notaTexto && (
+              <span className={styles.guestNote}>
+                <StickyNote size={13} aria-hidden />
+                <span>{notaTexto}</span>
+              </span>
+            )}
+          </span>
         </button>
 
         <button
@@ -2117,39 +2192,50 @@ export function EventosScreen({
           }
           className={styles.checkToggle}
           data-checked={asistio ? "true" : undefined}
-          disabled={busy}
+          aria-busy={busy}
+          disabled={busy || !online}
           onClick={() => void handleToggleIngreso(invitado)}
         >
-          {busy ? (
-            <LoaderCircle size={20} className={styles.spin} aria-hidden />
-          ) : (
-            <Check
-              size={23}
-              strokeWidth={3}
-              className={styles.checkIcon}
-              aria-hidden
-            />
-          )}
+          <span className={styles.checkIcon} aria-hidden>
+            {busy ? (
+              <LoaderCircle size={18} className={styles.spin} />
+            ) : asistio ? (
+              <Check size={19} strokeWidth={3} />
+            ) : null}
+          </span>
         </button>
       </li>
     );
   };
 
-  const inlineNotice = !online
-    ? {
-        tone: "warn" as const,
-        text: "Sin conexión · Mostrando últimos datos guardados",
-      }
-    : loadError
-      ? { tone: "error" as const, text: loadError }
-      : cached && !loadingInvitados && totalInvitados > 0
-        ? {
-            tone: "warn" as const,
-            text: syncTimeLabel
-              ? `Datos guardados (${syncTimeLabel})`
-              : "Mostrando datos guardados",
-          }
-        : null;
+  // Un resumen actualizado no garantiza que se haya podido descargar la lista.
+  const errorActual = configurado ? loadError : eventosError;
+  const errorVisible = online && Boolean(errorActual);
+  const mensajeEstado = !online
+    ? `Sin conexión · Solo lectura${syncTimeLabel ? ` · Datos de las ${syncTimeLabel}` : ""}`
+    : errorActual || (cached && listaDisponible
+        ? `Datos guardados${syncTimeLabel ? ` · ${syncTimeLabel}` : ""}`
+        : "");
+  const avisoEstado = mensajeEstado && (
+    <p
+      className={`${styles.noticeBar} ${errorVisible ? styles.noticeError : styles.noticeWarn}`}
+      role={errorVisible ? "alert" : "status"}
+    >
+      {errorVisible ? (
+        <TriangleAlert size={15} aria-hidden />
+      ) : !online ? (
+        <WifiOff size={15} aria-hidden />
+      ) : (
+        <Clock3 size={15} aria-hidden />
+      )}
+      <span>{mensajeEstado}</span>
+    </p>
+  );
+
+  const cambiarFiltro = (estado: FiltroEstado) => {
+    setFiltro(estado);
+    screenRef.current?.closest(".app-screen")?.scrollTo({ top: 0 });
+  };
 
   return (
     <section
@@ -2173,40 +2259,25 @@ export function EventosScreen({
               >
                 <RefreshCw
                   size={19}
-                  className={loadingEventos ? styles.spin : undefined}
+                  className={online && loadingEventos ? styles.spin : undefined}
                   aria-hidden
                 />
               </button>
             </div>
           </div>
 
-          {inlineNotice && (
-            <p
-              className={`${styles.noticeBar} ${
-                inlineNotice.tone === "error"
-                  ? styles.noticeError
-                  : styles.noticeWarn
-              }`}
-              role={inlineNotice.tone === "error" ? "alert" : "status"}
-            >
-              {inlineNotice.tone === "error" ? (
-                <TriangleAlert size={15} aria-hidden />
-              ) : (
-                <WifiOff size={15} aria-hidden />
-              )}
-              <span>{inlineNotice.text}</span>
-            </p>
-          )}
-
+          {eventos.length > 0 && avisoEstado}
           <SelectorEventoForm
             eventos={eventos}
             loadingEventos={loadingEventos}
+            online={online}
+            loadError={eventosError}
             hoyCR={hoyCR}
             selectedEventoClave={effectiveDraftEventoClave}
             onSelectEvento={setDraftEventoClave}
             selectedIngreso={effectiveDraftIngreso}
             onSelectIngreso={setDraftIngreso}
-            confirmLabel="Entrar a la lista"
+            confirmLabel="Ver lista"
             onConfirm={aplicarSeleccion}
             onOpenAgregarEvento={onOpenAgregarEvento}
           />
@@ -2214,108 +2285,77 @@ export function EventosScreen({
       ) : (
         <>
           <header className={styles.header}>
-            <div className={styles.headerRow}>
+            <h1 className={styles.ticket}>
               <button
                 type="button"
                 className={styles.contextTrigger}
                 onClick={abrirSelector}
-                aria-label={`Cambiar evento o puesto. Activo: ${config.nombreEvento}, ${config.ingresoPor}`}
+                aria-haspopup="dialog"
+                aria-label={`Cambiar evento o puesto. Activo: ${config.nombreEvento}, ${fechaTexto(config.fechaEvento, hoyCR)}, ${config.ingresoPor}`}
               >
                 <span className={styles.contextCopy}>
-                  <h1>{config.nombreEvento}</h1>
+                  <span className={styles.eventTitle}>
+                    <span>{config.nombreEvento}</span>
+                    <ChevronDown size={18} aria-hidden />
+                  </span>
                   <span className={styles.contextSub}>
-                    {esEventoHoy ? (
-                      <span className={styles.todayInline}>Hoy</span>
-                    ) : (
-                      <span>{fechaCorta(config.fechaEvento, hoyCR)}</span>
-                    )}
-                    <span className={styles.subSep} aria-hidden>
-                      ·
+                    <span>
+                      <CalendarDays size={14} aria-hidden />
+                      {esEventoHoy ? "Hoy" : fechaCorta(config.fechaEvento, hoyCR)}
                     </span>
-                    <span className={styles.subGate}>
-                      <MapPin size={12} aria-hidden />
+                    <span>
+                      <MapPin size={14} aria-hidden />
                       {config.ingresoPor}
                     </span>
-                    {online && realtimeLive && (
-                      <span
-                        className={styles.liveDot}
-                        aria-hidden
-                        title="Actualización en vivo"
-                      />
+                  </span>
+                  <span className={styles.attendance}>
+                    {online && realtimeLive && listaDisponible && !cached && !loadError && (
+                      <span className={styles.liveDot} title="En vivo" aria-hidden />
+                    )}
+                    {esperandoPrimerCargaEvento ? (
+                      "Cargando lista…"
+                    ) : !listaDisponible ? (
+                      "Lista no disponible"
+                    ) : (
+                      <>
+                        {soloProveedoresCount ? "Invitados" : "Ingresaron"}{" "}
+                        <strong>{soloInvitadosAsistieronCount} de {soloInvitadosCount}</strong>
+                      </>
                     )}
                   </span>
                 </span>
-                <ChevronDown
-                  size={18}
-                  className={styles.contextChevron}
-                  aria-hidden
-                />
+                <span className={styles.ticketStub} aria-hidden>
+                  <span className={styles.progressRing}>
+                    <svg viewBox="0 0 72 72" fill="none" strokeWidth="5">
+                      <circle cx="36" cy="36" r="32" stroke="currentColor" opacity=".18" />
+                      <circle
+                        className={styles.ringValue}
+                        cx="36" cy="36" r="32" pathLength="100"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeDasharray="100"
+                        strokeDashoffset={100 - progreso}
+                        transform="rotate(-90 36 36)"
+                      />
+                    </svg>
+                    <span>{soloInvitadosCount ? `${progreso}%` : "—"}</span>
+                  </span>
+                </span>
               </button>
-
-              <div className={styles.topActions}>
-                <button
-                  type="button"
-                  className={styles.iconBtn}
-                  aria-label="Agregar persona al evento"
-                  onClick={() => abrirNuevoInvitado()}
-                >
-                  <UserPlus size={19} aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  className={styles.iconBtn}
-                  aria-label="Más opciones"
-                  onClick={() => setOpcionesAbierto(true)}
-                >
-                  <MoreHorizontal size={19} aria-hidden />
-                </button>
-              </div>
-            </div>
-
-            <div className={styles.progressBlock}>
-              <div className={styles.progressMeta}>
-                <span>
-                  <strong className={styles.progressCount}>
-                    {soloInvitadosAsistieronCount}
-                  </strong>{" "}
-                  / {soloInvitadosCount} ingresaron
-                </span>
-                <span className={styles.progressRight}>
-                  {hayBusqueda
-                    ? `${filtradosTotal} ${
-                        filtradosTotal === 1 ? "coincidencia" : "coincidencias"
-                      }`
-                    : `${progreso}%`}
-                </span>
-              </div>
+            </h1>
+            {listaDisponible && (
               <progress
-                className={styles.progressBar}
+                className="sr-only"
                 value={soloInvitadosAsistieronCount}
                 max={Math.max(1, soloInvitadosCount)}
+                aria-valuetext={`${soloInvitadosAsistieronCount} de ${soloInvitadosCount} invitados, ${progreso}%`}
                 aria-label="Progreso de asistencia"
               />
-            </div>
+            )}
           </header>
-
-          {inlineNotice && (
-            <p
-              className={`${styles.noticeBar} ${
-                inlineNotice.tone === "error"
-                  ? styles.noticeError
-                  : styles.noticeWarn
-              }`}
-              role={inlineNotice.tone === "error" ? "alert" : "status"}
-            >
-              {inlineNotice.tone === "error" ? (
-                <TriangleAlert size={15} aria-hidden />
-              ) : (
-                <WifiOff size={15} aria-hidden />
-              )}
-              <span>{inlineNotice.text}</span>
-            </p>
-          )}
-
+          {!searchMode && listaDisponible && avisoEstado}
           <div className={styles.searchSticky}>
+            {searchMode && avisoEstado}
             <div
               className={styles.searchBox}
               onMouseDown={preserveKeyboardFocus}
@@ -2329,14 +2369,14 @@ export function EventosScreen({
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}
-                placeholder="Buscar nombre, cédula, placa o nota"
+                placeholder={searchMode ? "Nombre, cédula o placa" : "Buscar en la lista"}
                 aria-label="Buscar invitado o proveedor por nombre, cédula, placa, tipo o nota"
                 value={busqueda}
-                onFocus={() => setSearchMode(true)}
+                onFocus={() => setSearchMode(window.matchMedia("(pointer: coarse)").matches)}
                 onBlur={() => setSearchMode(false)}
                 onChange={(event) => setBusqueda(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") {
+                  if (event.key === "Enter" || event.key === "Escape") {
                     event.preventDefault();
                     event.currentTarget.blur();
                   }
@@ -2358,7 +2398,7 @@ export function EventosScreen({
                 </button>
               )}
             </div>
-            {searchMode && (
+            {searchMode ? (
               <button
                 type="button"
                 className={styles.searchDone}
@@ -2366,30 +2406,50 @@ export function EventosScreen({
               >
                 Listo
               </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={`${styles.iconBtn} ${styles.addBtn}`}
+                  aria-label="Agregar persona al evento"
+                  aria-haspopup="dialog"
+                  disabled={!online}
+                  onClick={() => abrirNuevoInvitado()}
+                >
+                  <UserPlus size={21} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  aria-label="Más opciones"
+                  aria-haspopup="dialog"
+                  onClick={() => setOpcionesAbierto(true)}
+                >
+                  <MoreHorizontal size={21} aria-hidden />
+                </button>
+              </>
             )}
           </div>
 
-          {MOSTRAR_FILTRO_TIPO && hayBusqueda && filtroTipoActivo !== "todos" && (
-            <p className={styles.searchScopeHint} role="status">
-              <Search size={12} aria-hidden />
-              <span>Buscando en invitados y proveedores</span>
+          {hayBusqueda && (
+            <p className={searchMode ? "sr-only" : styles.searchScopeHint} role="status">
+              {filtradosTotal} {filtradosTotal === 1 ? "resultado" : "resultados"}
+              {sugeridosIds.size > 0 && " · Incluye sugerencias del grupo"}
             </p>
           )}
 
-          {!hayBusqueda && (
+          {!hayBusqueda && listaDisponible && totalInvitados > 0 && (
             <div className={styles.filtersWrap}>
               <div
                 className={styles.segmented}
                 role="group"
                 aria-label="Filtrar por estado de ingreso"
-                data-active-index={activeSegmentIndex}
               >
-                <span className={styles.segmentIndicator} aria-hidden />
                 <button
                   type="button"
                   className={styles.segmentBtn}
                   aria-pressed={filtro === "todos"}
-                  onClick={() => setFiltro("todos")}
+                  onClick={() => cambiarFiltro("todos")}
                 >
                   <span>Todos</span>
                   <span className={styles.segmentCount}>{estadoTodosCount}</span>
@@ -2398,7 +2458,7 @@ export function EventosScreen({
                   type="button"
                   className={styles.segmentBtn}
                   aria-pressed={filtro === "pendientes"}
-                  onClick={() => setFiltro("pendientes")}
+                  onClick={() => cambiarFiltro("pendientes")}
                 >
                   <span>Pendientes</span>
                   <span className={styles.segmentCount}>{estadoPendientesCount}</span>
@@ -2407,12 +2467,21 @@ export function EventosScreen({
                   type="button"
                   className={styles.segmentBtn}
                   aria-pressed={filtro === "ingresaron"}
-                  onClick={() => setFiltro("ingresaron")}
+                  onClick={() => cambiarFiltro("ingresaron")}
                 >
                   <span>Ingresaron</span>
                   <span className={styles.segmentCount}>{estadoIngresaronCount}</span>
                 </button>
               </div>
+
+              {!MOSTRAR_FILTRO_TIPO && soloProveedoresCount > 0 && (
+                <p className={styles.providerHint}>
+                  <BriefcaseBusiness size={14} aria-hidden />
+                  {soloProveedoresCount === 1
+                    ? "1 proveedor en la lista, fuera del conteo"
+                    : `${soloProveedoresCount} proveedores en la lista, fuera del conteo`}
+                </p>
+              )}
 
               {MOSTRAR_FILTRO_TIPO && (
                 <div
@@ -2456,12 +2525,12 @@ export function EventosScreen({
           <div className={styles.resultsArea}>
             <div className={styles.resultsInner}>
               {searchMode && !hayBusqueda && totalInvitados > 0 ? (
-                <p className={styles.searchHint}>
-                  <Search size={16} aria-hidden />
-                  Escribe nombre, cédula, placa o nota.
-                </p>
+                <div className={styles.searchHint}>
+                  <strong>{config.nombreEvento} · {config.ingresoPor}</strong>
+                  <span>Busca por nombre, cédula, placa o nota.</span>
+                </div>
               ) : (
-                  (loadingInvitados || esperandoPrimerCargaEvento) &&
+                  ((online && loadingInvitados) || esperandoPrimerCargaEvento) &&
                   !invitadosActivos.length ? (
                     <div
                       className={styles.skeletonCard}
@@ -2477,6 +2546,32 @@ export function EventosScreen({
                         </div>
                       ))}
                     </div>
+                  ) : !listaDisponible ? (
+                    <div className={styles.emptyCard}>
+                      <span className={styles.emptyIcon} aria-hidden>
+                        {online ? <TriangleAlert size={26} /> : <WifiOff size={26} />}
+                      </span>
+                      <h2>{online ? "No se pudo cargar la lista" : "Lista no disponible sin conexión"}</h2>
+                      <p>
+                        {online
+                          ? "Vuelve a intentarlo o elige otro evento."
+                          : "La lista se descargará cuando vuelvas a tener conexión."}
+                      </p>
+                      <div className={styles.emptyActions}>
+                        {online && (
+                          <button
+                            type="button"
+                            className={styles.primaryBtn}
+                            onClick={() => void cargarInvitados(config.nombreEvento, config.fechaEvento)}
+                          >
+                            <RefreshCw size={18} aria-hidden /> Reintentar
+                          </button>
+                        )}
+                        <button type="button" className={styles.secondaryBtn} onClick={abrirSelector}>
+                          Cambiar evento
+                        </button>
+                      </div>
+                    </div>
                   ) : totalInvitados === 0 ? (
                     <div className={styles.emptyCard}>
                       <span className={styles.emptyIcon} aria-hidden>
@@ -2484,12 +2579,13 @@ export function EventosScreen({
                       </span>
                       <h2>Este evento no tiene registros</h2>
                       <p>
-                        Agrega un invitado o proveedor directamente o cambia a otro evento activo.
+                        {online ? "Agrega un invitado o proveedor para comenzar." : "No hay personas en la lista guardada."}
                       </p>
                       <div className={styles.emptyActions}>
                         <button
                           type="button"
                           className={styles.primaryBtn}
+                          disabled={!online}
                           onClick={() => abrirNuevoInvitado()}
                         >
                           <UserPlus size={18} aria-hidden />
@@ -2533,7 +2629,9 @@ export function EventosScreen({
                               : "Este evento todavía no tiene invitados en la lista."
                             : filtro === "pendientes"
                               ? "Ya se registró el ingreso de todas las personas en este filtro."
-                              : "Marca el check a la derecha de cada persona cuando llegue al portón."}
+                              : online
+                                ? "Toca el círculo junto al nombre para registrar la llegada."
+                                : "No hay ingresos en la lista guardada."}
                       </p>
                       <div className={styles.emptyActions}>
                         {hayBusqueda ? (
@@ -2541,10 +2639,11 @@ export function EventosScreen({
                             <button
                               type="button"
                               className={styles.primaryBtn}
+                              disabled={!online}
                               onClick={() => abrirNuevoInvitado(busquedaLimpia)}
                             >
                               <UserPlus size={18} aria-hidden />
-                              Agregar «{busquedaLimpia}» e ingresar
+                              Agregar persona
                             </button>
                             <button
                               type="button"
@@ -2659,6 +2758,7 @@ export function EventosScreen({
           role={toast.tone === "error" ? "alert" : "status"}
           aria-live={toast.tone === "error" ? "assertive" : "polite"}
         >
+          {toast.tone === "pending" && <LoaderCircle size={18} className={styles.spin} aria-hidden />}
           <span className={styles.toastMessage}>{toast.message}</span>
           {toast.undoInvitado && (
             <button
@@ -2832,15 +2932,23 @@ export function EventosScreen({
         title="Evento y puesto"
         swipeToClose
       >
+        {online && eventosError && eventos.length > 0 && (
+          <p className={`${styles.noticeBar} ${styles.noticeError}`} role="alert">
+            <TriangleAlert size={15} aria-hidden />
+            {eventosError}
+          </p>
+        )}
         <SelectorEventoForm
           eventos={eventos}
           loadingEventos={loadingEventos}
+          online={online}
+          loadError={eventosError}
           hoyCR={hoyCR}
           selectedEventoClave={effectiveDraftEventoClave}
           onSelectEvento={setDraftEventoClave}
           selectedIngreso={effectiveDraftIngreso}
           onSelectIngreso={setDraftIngreso}
-          confirmLabel="Listo"
+          confirmLabel="Aplicar selección"
           onConfirm={aplicarSeleccion}
           onOpenAgregarEvento={
             onOpenAgregarEvento
@@ -2867,6 +2975,7 @@ export function EventosScreen({
       >
         {editando && (
           <div className={styles.sheetStack}>
+            {!online && avisoEstado}
             <div className={styles.verifyCard}>
               <div
                 className={styles.verifyStatus}
@@ -2888,8 +2997,8 @@ export function EventosScreen({
 
               <div className={styles.verifyFacts}>
                 <div className={styles.verifyFact}>
-                  <span>Nombre</span>
-                  <strong>{editando.nombre_invitado}</strong>
+                  <span>Placa</span>
+                  <strong>{editando.placa || "Sin placa"}</strong>
                 </div>
                 <div className={styles.verifyFact}>
                   <span>Cédula</span>
@@ -2898,34 +3007,11 @@ export function EventosScreen({
               </div>
             </div>
 
-            <div className={styles.sheetField}>
-              <span>Tipo</span>
-              <div
-                className={styles.tipoGrid}
-                role="radiogroup"
-                aria-label="Tipo de persona"
-              >
-                {TIPO_INVITADO_OPCIONES.map((opcion) => {
-                  const selected = editTipo === opcion;
-                  return (
-                    <button
-                      key={opcion}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      className={styles.tipoChoice}
-                      data-selected={selected ? "true" : undefined}
-                      data-tipo={opcion}
-                      disabled={savingEdit}
-                      onClick={() => setEditTipo(opcion)}
-                    >
-                      {opcion}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
+            <TipoPersona
+              value={editTipo}
+              onChange={setEditTipo}
+              disabled={!online || savingEdit}
+            />
             <label className={styles.sheetField}>
               <span>Nota</span>
               <textarea
@@ -2934,6 +3020,7 @@ export function EventosScreen({
                 placeholder="Ej. Acompañante, equipo de sonido, VIP…"
                 maxLength={INVITADO_NOTA_MAX}
                 value={editNota}
+                readOnly={!online}
                 disabled={savingEdit}
                 onChange={(event) => setEditNota(event.target.value)}
               />
@@ -2955,6 +3042,7 @@ export function EventosScreen({
                 spellCheck={false}
                 maxLength={32}
                 value={editPlaca}
+                readOnly={!online}
                 disabled={savingEdit}
                 onChange={(event) => setEditPlaca(event.target.value)}
               />
@@ -2964,7 +3052,7 @@ export function EventosScreen({
               type="button"
               className={styles.identityToggle}
               aria-expanded={mostrarEditarIdentidad}
-              disabled={savingEdit}
+              disabled={!online || savingEdit}
               onClick={() => setMostrarEditarIdentidad((prev) => !prev)}
             >
               <span>Editar nombre o cédula</span>
@@ -2984,6 +3072,7 @@ export function EventosScreen({
                     className={styles.textInput}
                     maxLength={200}
                     value={editNombre}
+                    readOnly={!online}
                     disabled={savingEdit}
                     onChange={(event) => setEditNombre(event.target.value)}
                   />
@@ -2997,6 +3086,7 @@ export function EventosScreen({
                     placeholder="Sin cédula"
                     maxLength={80}
                     value={editIdInvitado}
+                    readOnly={!online}
                     disabled={savingEdit}
                     onChange={(event) => setEditIdInvitado(event.target.value)}
                   />
@@ -3012,6 +3102,7 @@ export function EventosScreen({
                   className={`${styles.textInput} ${styles.timeInput}`}
                   required
                   value={editHora}
+                  readOnly={!online}
                   disabled={savingEdit}
                   onChange={(event) => setEditHora(event.target.value)}
                 />
@@ -3021,30 +3112,11 @@ export function EventosScreen({
             {invitadoAsistio(editando) && (
               <div className={styles.sheetField}>
                 <span>Ingresó por</span>
-                <div
-                  className={styles.gateGrid}
-                  role="radiogroup"
-                  aria-label="Puesto por donde ingresó"
-                >
-                  {INGRESO_POR_OPCIONES.map((opcion) => {
-                    const selected = editIngresoPor === opcion;
-                    return (
-                      <button
-                        key={opcion}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        className={styles.gateChip}
-                        data-selected={selected ? "true" : undefined}
-                        disabled={savingEdit}
-                        onClick={() => setEditIngresoPor(opcion)}
-                      >
-                        <MapPin size={14} aria-hidden />
-                        {opcion}
-                      </button>
-                    );
-                  })}
-                </div>
+                <Puestos
+                  value={editIngresoPor}
+                  onChange={setEditIngresoPor}
+                  disabled={!online || savingEdit}
+                />
               </div>
             )}
 
@@ -3061,7 +3133,7 @@ export function EventosScreen({
                   <button
                     type="button"
                     className={styles.primaryBtn}
-                    disabled={savingEdit || !editNombre.trim()}
+                    disabled={!online || savingEdit || !editNombre.trim()}
                     onClick={() => void guardarEdicion(true)}
                   >
                     {savingEdit ? (
@@ -3082,7 +3154,7 @@ export function EventosScreen({
                     type="button"
                     className={styles.secondaryBtn}
                     disabled={
-                      savingEdit || !editNombre.trim() || !hayCambiosEdicion
+                      !online || savingEdit || !editNombre.trim() || !hayCambiosEdicion
                     }
                     onClick={() => void guardarEdicion()}
                   >
@@ -3095,6 +3167,7 @@ export function EventosScreen({
                     type="button"
                     className={styles.primaryBtn}
                     disabled={
+                      !online ||
                       savingEdit ||
                       !editNombre.trim() ||
                       !editHora ||
@@ -3118,7 +3191,7 @@ export function EventosScreen({
                     <button
                       type="button"
                       className={styles.ghostDangerBtn}
-                      disabled={savingEdit}
+                      disabled={!online || savingEdit}
                       onClick={() => setConfirmarAnularInline(true)}
                     >
                       Anular ingreso
@@ -3133,7 +3206,7 @@ export function EventosScreen({
                         <button
                           type="button"
                           className={styles.dangerBtn}
-                          disabled={savingEdit}
+                          disabled={!online || savingEdit}
                           onClick={() => void guardarEdicion(false)}
                         >
                           {savingEdit && (
@@ -3204,7 +3277,7 @@ export function EventosScreen({
                     type="button"
                     className={styles.dupCard}
                     data-origin="existente"
-                    disabled={savingNuevo}
+                    disabled={!online || savingNuevo}
                     onClick={() => void handleElegirExistenteDuplicado(existente)}
                   >
                     <span className={styles.dupCardBadges}>
@@ -3279,7 +3352,7 @@ export function EventosScreen({
                     type="button"
                     className={styles.dupCard}
                     data-origin="nuevo"
-                    disabled={savingNuevo}
+                    disabled={!online || savingNuevo}
                     onClick={() => void handleElegirNuevoDuplicado(objetivoPrincipal)}
                   >
                     <span className={styles.dupCardBadges}>
@@ -3335,6 +3408,7 @@ export function EventosScreen({
               })()}
             </div>
 
+            {!online && avisoEstado}
             {nuevoError && (
               <p className={styles.sheetError} role="alert">
                 <TriangleAlert size={16} aria-hidden />
@@ -3362,34 +3436,11 @@ export function EventosScreen({
               void guardarNuevoInvitado(true);
             }}
           >
-            <div className={styles.sheetField}>
-              <span>Tipo</span>
-              <div
-                className={styles.tipoGrid}
-                role="radiogroup"
-                aria-label="Tipo de persona"
-              >
-                {TIPO_INVITADO_OPCIONES.map((opcion) => {
-                  const selected = nuevoTipo === opcion;
-                  return (
-                    <button
-                      key={opcion}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      className={styles.tipoChoice}
-                      data-selected={selected ? "true" : undefined}
-                      data-tipo={opcion}
-                      disabled={savingNuevo}
-                      onClick={() => setNuevoTipo(opcion)}
-                    >
-                      {opcion}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
+            <TipoPersona
+              value={nuevoTipo}
+              onChange={setNuevoTipo}
+              disabled={!online || savingNuevo}
+            />
             <label className={styles.sheetField}>
               <span>Nombre completo</span>
               <input
@@ -3404,34 +3455,36 @@ export function EventosScreen({
               />
             </label>
 
-            <label className={styles.sheetField}>
-              <span>Cédula (opcional)</span>
-              <input
-                type="text"
-                className={styles.textInput}
-                placeholder="Sin cédula"
-                maxLength={80}
-                value={nuevoId}
-                disabled={savingNuevo}
-                onChange={(event) => setNuevoId(event.target.value)}
-              />
-            </label>
+            <div className={styles.optionalFields}>
+              <label className={styles.sheetField}>
+                <span>Cédula (opcional)</span>
+                <input
+                  type="text"
+                  className={styles.textInput}
+                  placeholder="Sin cédula"
+                  maxLength={80}
+                  value={nuevoId}
+                  disabled={savingNuevo}
+                  onChange={(event) => setNuevoId(event.target.value)}
+                />
+              </label>
 
-            <label className={styles.sheetField}>
-              <span>Placa (opcional)</span>
-              <input
-                type="text"
-                className={`${styles.textInput} ${styles.plateInput}`}
-                placeholder="Ej. ABC-123"
-                autoCapitalize="characters"
-                autoCorrect="off"
-                spellCheck={false}
-                maxLength={32}
-                value={nuevoPlaca}
-                disabled={savingNuevo}
-                onChange={(event) => setNuevoPlaca(event.target.value)}
-              />
-            </label>
+              <label className={styles.sheetField}>
+                <span>Placa (opcional)</span>
+                <input
+                  type="text"
+                  className={`${styles.textInput} ${styles.plateInput}`}
+                  placeholder="Ej. ABC-123"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  maxLength={32}
+                  value={nuevoPlaca}
+                  disabled={savingNuevo}
+                  onChange={(event) => setNuevoPlaca(event.target.value)}
+                />
+              </label>
+            </div>
 
             <label className={styles.sheetField}>
               <span>Nota (opcional)</span>
@@ -3462,7 +3515,7 @@ export function EventosScreen({
               <button
                 type="submit"
                 className={styles.primaryBtn}
-                disabled={savingNuevo || !nuevoNombre.trim()}
+                disabled={!online || savingNuevo || !nuevoNombre.trim()}
               >
                 {savingNuevoMode === "ingresar" ? (
                   <LoaderCircle size={18} className={styles.spin} aria-hidden />
@@ -3475,7 +3528,7 @@ export function EventosScreen({
               <button
                 type="button"
                 className={styles.secondaryBtn}
-                disabled={savingNuevo || !nuevoNombre.trim()}
+                disabled={!online || savingNuevo || !nuevoNombre.trim()}
                 onClick={() => void guardarNuevoInvitado(false)}
               >
                 {savingNuevoMode === "solo" && (
@@ -3533,6 +3586,7 @@ export function EventosScreen({
               <button
                 type="button"
                 className={styles.dangerBtn}
+                disabled={!online}
                 onClick={() => {
                   const objetivo = confirmarDesmarcar;
                   setConfirmarDesmarcar(null);
