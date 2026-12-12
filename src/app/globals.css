@@ -493,6 +493,76 @@ svg {
 .app-screen[hidden] {
   display: none;
 }
+.app-header.is-home {
+  container-type: inline-size;
+}
+.app-header.is-home .header-inner,
+.app-screen.is-home {
+  padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+}
+.app-header.is-home .header-inner {
+  min-height: 68px;
+  max-width: 660px;
+  margin-inline: auto;
+  padding-block: 10px;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.is-home .app-brand {
+  min-width: max-content;
+  gap: 7px;
+  margin-right: auto;
+}
+.is-home .brand-mark {
+  width: 38px;
+  height: 38px;
+}
+.is-home .brand-name {
+  font-size: 1.4375rem;
+  font-weight: 800;
+}
+.is-home .connection-button {
+  padding: 0;
+  font-size: .78125rem;
+  font-weight: 650;
+  white-space: normal;
+  line-height: 1.2;
+}
+.is-home .connection-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: #35945d;
+  box-shadow: 0 0 0 3px #379b6017;
+}
+.is-home .is-offline .connection-dot {
+  background: var(--amber-text);
+  box-shadow: none;
+}
+.app-shell .app-screen.is-home {
+  --screen-padding-top: 4px;
+}
+@container (width < 16rem) {
+  .app-header.is-home .header-inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px;
+  }
+  .is-home .connection-button {
+    grid-row: 2;
+    justify-self: start;
+    min-height: 24px;
+    padding-left: 6px;
+  }
+  .app-header.is-home .header-inner > button {
+    grid-area: 1 / 2 / 3;
+  }
+}
+@media (max-width: 359px) {
+  .app-header.is-home .header-inner { gap: 9px; }
+  .is-home .brand-name { font-size: 1.25rem; }
+  .is-home .connection-button { font-size: .71875rem; }
+}
 .welcome-block {
   margin-bottom: 23px;
 }
@@ -601,220 +671,6 @@ svg {
   font-size: 0.875rem;
   font-weight: 600;
   margin-right: 2px;
-}
-.hoy-board {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-bottom: 18px;
-}
-.hoy-board-heading {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 2px 2px;
-}
-.hoy-board-heading h2 {
-  font-size: 1.0625rem;
-  font-weight: 650;
-  letter-spacing: -0.5px;
-}
-.hoy-board-empty {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 88px;
-  padding: 16px;
-  margin-bottom: 18px;
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  background: var(--card);
-}
-.hoy-board-empty h2 {
-  font-size: 1rem;
-  font-weight: 650;
-  letter-spacing: -0.4px;
-  line-height: 1.3;
-}
-.hoy-board-empty p:last-child {
-  margin-top: 4px;
-  font-size: 0.8125rem;
-  color: var(--muted-foreground);
-  line-height: 1.5;
-}
-.hoy-group {
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  background: var(--card);
-}
-.hoy-group-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-.hoy-group-heading h3 {
-  font-size: 0.8125rem;
-  font-weight: 650;
-}
-.hoy-group-heading span {
-  font-size: 0.6875rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground);
-}
-.hoy-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.hoy-chip {
-  min-width: 48px;
-  min-height: 48px;
-  padding: 0 12px;
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-  font-size: 1rem;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.3px;
-}
-.hoy-chip.tone-sage {
-  background: #e7f5e8;
-  color: #2e7d32;
-}
-.hoy-chip.tone-rose {
-  background: #fde8e8;
-  color: #c62828;
-}
-.hoy-chip.tone-blue {
-  background: #e7f1fb;
-  color: #1565c0;
-}
-.hoy-chip.tone-teal {
-  background: var(--teal-bg);
-  color: var(--teal-text);
-}
-.menu-day-card {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 16px 16px 14px;
-  margin-bottom: 18px;
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  background: var(--card);
-  box-shadow: 0 2px 3px #22372602;
-}
-.menu-day-card.is-empty {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 88px;
-}
-.menu-day-card.is-empty h2,
-.menu-day-copy h2 {
-  font-size: 1rem;
-  font-weight: 650;
-  letter-spacing: -0.4px;
-  line-height: 1.3;
-}
-.menu-day-card.is-empty p:last-child,
-.menu-empty-dishes {
-  margin-top: 4px;
-  font-size: 0.8125rem;
-  color: var(--muted-foreground);
-  line-height: 1.5;
-}
-.menu-day-top {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-.menu-day-icon {
-  height: 43px;
-  width: 43px;
-  display: grid;
-  place-items: center;
-  border-radius: 13px;
-  background: var(--secondary);
-  color: var(--primary);
-  flex-shrink: 0;
-}
-.menu-day-copy {
-  flex: 1;
-  min-width: 0;
-}
-.menu-day-kicker {
-  font-size: 0.5625rem;
-  font-weight: 600;
-  letter-spacing: 1.15px;
-  text-transform: uppercase;
-  color: var(--muted-foreground);
-  margin-bottom: 3px;
-}
-.menu-dishes {
-  display: grid;
-  gap: 8px;
-  padding: 2px 0 4px;
-}
-.menu-dishes li {
-  position: relative;
-  padding-left: 16px;
-  font-size: 0.875rem;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-.menu-dishes li::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0.55em;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--sage-text);
-}
-.menu-day-hint {
-  display: block;
-  margin-top: 12px;
-  padding-top: 11px;
-  border-top: 1px solid var(--border);
-  font-size: 0.75rem;
-  font-weight: 550;
-  color: var(--primary);
-}
-.menu-day-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 18px;
-}
-.menu-day-chips button {
-  min-height: 44px;
-  min-width: 48px;
-  padding: 0 14px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  font-size: 0.75rem;
-  font-weight: 550;
-  color: var(--muted-foreground);
-  background: var(--background);
-}
-.menu-day-chips button.is-selected {
-  background: var(--secondary);
-  color: var(--primary);
-  border-color: var(--ring);
-}
-.menu-sheet-body h3 {
-  font-size: 1rem;
-  font-weight: 650;
-  letter-spacing: -0.3px;
-  margin-bottom: 12px;
 }
 .revisions-toolbar {
   margin-bottom: 15px;
@@ -3059,18 +2915,6 @@ button.detail-tile:active {
   --plum-text: #d2c4e8;
   --teal-bg: #1a3c38;
   --teal-text: #9ad7ce;
-}
-:root[data-theme="dark"] .hoy-chip.tone-sage {
-  background: #2a4630;
-  color: #a5d6a7;
-}
-:root[data-theme="dark"] .hoy-chip.tone-rose {
-  background: #5c2a26;
-  color: #ffc2b8;
-}
-:root[data-theme="dark"] .hoy-chip.tone-blue {
-  background: #1e3a57;
-  color: #90caf9;
 }
 @media (prefers-reduced-motion: reduce) {
   *,

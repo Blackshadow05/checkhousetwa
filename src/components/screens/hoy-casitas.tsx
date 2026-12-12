@@ -1,15 +1,30 @@
 "use client";
 
-import { House, LoaderCircle } from "lucide-react";
+import {
+  ArrowLeftRight, ChevronDown, ChevronUp, Clock3, House, KeyRound, LoaderCircle,
+  LogIn, LogOut, Star,
+} from "lucide-react";
 import { useState } from "react";
 import { fetchLatestRevisionCasita } from "@/app/actions/revisiones";
 import { useRevisiones } from "@/components/screens/revisiones-provider";
-import { vistaExpansionGrupo } from "@/lib/hoy-casitas-expansion";
+import { etiquetaExpansionGrupo, vistaExpansionGrupo } from "@/lib/hoy-casitas-expansion";
 import {
   type HoyBoardChip,
   type HoyBoardGroup,
 } from "@/lib/revisiones-display";
 import styles from "./inicio-screen.module.css";
+
+const GROUP_ICONS: Record<string, typeof House> = {
+  check_in: LogIn,
+  check_in_hoy: LogIn,
+  check_in_manana: KeyRound,
+  ocupacion: House,
+  pendiente_guardar: Clock3,
+  upsell: Star,
+  back_to_back: ArrowLeftRight,
+  room_move: ArrowLeftRight,
+  check_out: LogOut,
+};
 
 function tituloGrupo(group: HoyBoardGroup) {
   return group.id === "upsell" ? "Upsells vigentes" : group.label;
@@ -31,16 +46,19 @@ function ChipsGrupo({
   return (
     <div className={styles.chips} id={`hoy-chips-${group.id}`} data-hoy-chips={group.id}>
       {rows.map((chip) => {
-        const estado =
-          (group.id === "check_in" || group.id === "check_in_hoy" || group.id === "check_in_manana") &&
-          chip.tone === "blue"
-            ? "Upsell"
+        const upsell = chip.tone === "blue" && group.id !== "upsell";
+        const salida = chip.tone === "rose" && group.id === "pendiente_guardar";
+        const estado = upsell
+          ? `${titulo}, Upsell`
+          : salida
+            ? `${titulo}, salida de hoy`
             : titulo;
         return (
           <button
             key={chip.row?.id || chip.casita}
             type="button"
-            className={`hoy-chip tone-${chip.tone}`}
+            className={styles.chip}
+            data-tone={chip.tone}
             data-revision-card={chip.row?.id || undefined}
             disabled={opening !== null}
             aria-busy={opening === chip.casita}
@@ -50,12 +68,37 @@ function ChipsGrupo({
             {opening === chip.casita ? (
               <LoaderCircle size={18} className="auth-spinner" aria-hidden="true" />
             ) : (
-              chip.casita
+              <>
+                {chip.casita}
+                {upsell && <Star className={styles.chipMarker} size={10} fill="currentColor" aria-hidden="true" />}
+                {salida && <LogOut className={styles.chipMarker} size={11} aria-hidden="true" />}
+              </>
             )}
           </button>
         );
       })}
     </div>
+  );
+}
+
+export function ExpandCasitas({ id, expanded, onToggle }: {
+  id: string;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const Icon = expanded ? ChevronUp : ChevronDown;
+  return (
+    <button
+      className={styles.expandGroup}
+      type="button"
+      aria-expanded={expanded}
+      aria-controls={`hoy-chips-${id}`}
+      data-hoy-expansion={id}
+      onClick={onToggle}
+    >
+      {etiquetaExpansionGrupo(expanded)}
+      <Icon size={16} aria-hidden="true" />
+    </button>
   );
 }
 
@@ -66,66 +109,43 @@ function Grupo({
   onOpen,
 }: {
   group: HoyBoardGroup;
-  heading: "h3" | "h4";
+  heading: "h2" | "h3";
   opening: string | null;
   onOpen: (chip: HoyBoardChip) => void;
 }) {
   const Title = heading;
   const titulo = tituloGrupo(group);
+  const Icon = GROUP_ICONS[group.id] ?? House;
   const [expandido, setExpandido] = useState(false);
   const vista = vistaExpansionGrupo(group, expandido);
 
   return (
-    <div className={heading === "h3" ? styles.group : styles.subGroup} data-hoy-grupo={group.id}>
-      <div className={styles.groupHeading}>
-        <span className={styles.groupDot} data-tone={group.tone} aria-hidden="true" />
-        <Title>{titulo}</Title>
+    <div className={heading === "h2" ? styles.group : styles.subGroup} data-hoy-grupo={group.id}>
+      <Title className={styles.groupHeading} data-tone={group.tone}>
+        <Icon size={19} aria-hidden="true" />
+        {titulo}
         <span>{vista.encabezado}</span>
+      </Title>
+      <div>
+        {group.rows.length > 0 && (
+          <>
+            <ChipsGrupo group={group} titulo={titulo} rows={vista.filasVisibles} opening={opening} onOpen={onOpen} />
+            {vista.muestraControl && (
+              <ExpandCasitas id={group.id} expanded={expandido} onToggle={() => setExpandido(!expandido)} />
+            )}
+          </>
+        )}
+        {group.sections?.map((section) => (
+          <Grupo key={section.id} group={section} heading="h3" opening={opening} onOpen={onOpen} />
+        ))}
       </div>
-      {group.rows.length > 0 ? (
-        <>
-          <ChipsGrupo
-            group={group}
-            titulo={titulo}
-            rows={vista.filasVisibles}
-            opening={opening}
-            onOpen={onOpen}
-          />
-          {vista.muestraControl && vista.etiquetaControl ? (
-            <button
-              className={styles.expandGroup}
-              type="button"
-              aria-expanded={expandido}
-              aria-controls={`hoy-chips-${group.id}`}
-              data-hoy-expansion={group.id}
-              onClick={() => setExpandido((actual) => !actual)}
-            >
-              {vista.etiquetaControl}
-            </button>
-          ) : null}
-        </>
-      ) : null}
-      {group.sections?.map((section) => (
-        <Grupo
-          key={section.id}
-          group={section}
-          heading="h4"
-          opening={opening}
-          onOpen={onOpen}
-        />
-      ))}
     </div>
   );
 }
 
-export function HoyCasitas({
-  groups,
-  total,
-}: {
-  groups: HoyBoardGroup[];
-  total: number;
-}) {
-  const { openRevision } = useRevisiones();
+export function HoyCasitas({ groups }: { groups: HoyBoardGroup[] }) {
+  const { openRevision, error, online, localAvailable, refreshing, refresh } = useRevisiones();
+  const unavailable = !!error && !localAvailable && !groups.length;
   const [opening, setOpening] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -155,31 +175,35 @@ export function HoyCasitas({
   };
 
   return (
-    <section id="hoy-casitas" className={styles.board} aria-labelledby="hoy-casitas-title">
-      <div className={styles.sectionHeading}>
-        <h2 id="hoy-casitas-title">Casitas de hoy</h2>
-        <span className={styles.count}>{total}</span>
-      </div>
-      <div className={styles.card}>
-        {groups.length === 0 ? (
-          <div className={styles.empty}>
-            <span className={styles.emptyIcon}>
-              <House size={20} aria-hidden="true" />
-            </span>
-            <p>Sin movimientos por ahora</p>
-          </div>
-        ) : null}
-        {groups.map((group) => (
-          <Grupo
-            key={group.id}
-            group={group}
-            heading="h3"
-            opening={opening}
-            onOpen={(chip) => openChip(chip)}
-          />
-        ))}
-        {notice ? <p className={styles.notice} role="status">{notice}</p> : null}
-      </div>
-    </section>
+    <div className={styles.board}>
+      {(!online || error) && !unavailable && (
+        <p className={styles.savedStatus} role="status">Mostrando datos guardados</p>
+      )}
+      {groups.length === 0 && (
+        <div className={styles.card}>
+          {refreshing ? (
+            <div className={styles.skeletonGrid} role="status" aria-label="Actualizando">
+              {Array.from({ length: 7 }, (_, index) => <span key={index} />)}
+            </div>
+          ) : (
+            <div className={styles.empty}>
+              <span className={styles.emptyIcon}><House size={20} aria-hidden="true" /></span>
+              <p role="status">
+                {unavailable ? online ? "No se pudieron cargar las casitas" : "Sin datos guardados" : "Sin movimientos por ahora"}
+              </p>
+              {unavailable && online && (
+                <button className={styles.textButton} type="button" onClick={() => void refresh({ force: true })}>
+                  Reintentar
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {groups.map((group) => (
+        <Grupo key={group.id} group={group} heading="h2" opening={opening} onOpen={openChip} />
+      ))}
+      {notice && <p className={styles.notice} role="status">{notice}</p>}
+    </div>
   );
 }

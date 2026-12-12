@@ -1,12 +1,11 @@
 "use client";
 
 import {
+  ArrowRight,
+  CalendarDays,
   Check,
-  ChevronDown,
-  ChevronRight,
   CloudOff,
   LoaderCircle,
-  LogIn,
   LogOut,
   RefreshCw,
   WifiOff,
@@ -14,14 +13,17 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { fetchLatestRevisionCasita } from "@/app/actions/revisiones";
 import { LoginForm, type RetornoGoogle } from "@/components/auth/login-form";
+import { CasitaLandscape } from "@/components/screens/casita-landscape";
 import { ConsejoDelDia } from "@/components/screens/consejo-del-dia";
-import { HoyCasitas } from "@/components/screens/hoy-casitas";
+import { ExpandCasitas, HoyCasitas } from "@/components/screens/hoy-casitas";
 import { MenuDelDia } from "@/components/screens/menu-del-dia";
 import { useRevisiones } from "@/components/screens/revisiones-provider";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { casitasSinRevision } from "@/lib/casitas-sin-revision";
-import { menuDateHeading } from "@/lib/menus";
+import { fechaTexto } from "@/lib/fechas";
+import { weekdayName } from "@/lib/menus";
 import { useOperacionesMemo } from "@/hooks/use-operaciones-memo";
+import { HOY_GRUPO_CHIP_LIMITE, chipsVisiblesGrupo, grupoMuestraExpansion } from "@/lib/hoy-casitas-expansion";
 import { groupHoyCasitasConMemo } from "@/lib/hoy-casitas-board";
 import { casitaNumber, contarCasitasHoy, initials } from "@/lib/revisiones-display";
 import { useOnline } from "@/lib/use-online";
@@ -63,6 +65,70 @@ function greetingNow() {
   return "Buenas noches";
 }
 
+function Greeting({ today, nombre }: { today: string; nombre?: string }) {
+  const greeting = useSyncExternalStore(subscribeClock, greetingNow, greetingNow);
+  const firstName = nombre?.trim().split(/\s+/)[0];
+  return (
+    <div className={styles.hero}>
+      <CasitaLandscape />
+      <div className={styles.heroCopy}>
+        <h1>{greeting}{firstName && <>, <strong>{firstName}</strong></>}</h1>
+        <time dateTime={today}>
+          <CalendarDays size={15} aria-hidden="true" />
+          {weekdayName(today)}, {fechaTexto(today, false).toLocaleLowerCase("es-CR")}
+        </time>
+      </div>
+    </div>
+  );
+}
+
+export function InicioAccountButton({ account }: { account: InicioAccount }) {
+  const [accountOpen, setAccountOpen] = useState(false);
+  const rol = account.rol?.trim();
+  return (
+    <>
+      <button
+        type="button"
+        className={styles.avatar}
+        onClick={() => setAccountOpen(true)}
+        aria-haspopup="dialog"
+        aria-label={`Abrir cuenta de ${account.nombre}`}
+      >
+        {initials(account.nombre)}
+      </button>
+      <BottomSheet open={accountOpen} onClose={() => setAccountOpen(false)} title="Cuenta" swipeToClose>
+        <div className={styles.accountProfile}>
+          <span className={styles.avatarLarge} aria-hidden="true">
+            {initials(account.nombre)}
+          </span>
+          <div>
+            <strong>{account.nombre}</strong>
+            <span>{(rol && ROLE_LABELS[rol]) || "Sesión iniciada"}</span>
+          </div>
+        </div>
+        {account.error && (
+          <p className={`auth-error ${styles.accountError}`} role="alert">
+            {account.error}
+          </p>
+        )}
+        <button
+          type="button"
+          className={styles.logoutButton}
+          disabled={account.loggingOut}
+          onClick={account.onLogout}
+        >
+          {account.loggingOut ? (
+            <LoaderCircle size={19} className="auth-spinner" aria-hidden="true" />
+          ) : (
+            <LogOut size={19} aria-hidden="true" />
+          )}
+          {account.loggingOut ? "Cerrando sesión" : "Cerrar sesión"}
+        </button>
+      </BottomSheet>
+    </>
+  );
+}
+
 export function PublicInicioScreen({
   menus, menusError, today, retornoGoogle: retornoInicial, onSuccess,
 }: {
@@ -87,8 +153,9 @@ export function PublicInicioScreen({
   return (
     <>
       <main className="app-main">
-        <div className="app-screen">
-          <section className={styles.screen} aria-label="Inicio">
+        <div className="app-screen is-home">
+          <section className={`${styles.screen} ${styles.publicScreen}`} aria-label="Inicio">
+            <Greeting today={today} />
             <ConsejoDelDia initialDay={today} online={online} />
             <MenuDelDia initialMenus={menus} initialError={menusError} today={today} online={online} />
           </section>
@@ -100,8 +167,8 @@ export function PublicInicioScreen({
             <WifiOff size={15} aria-hidden="true" /> Necesitas conexión para iniciar sesión.
           </p>
         )}
-        <button type="button" className={styles.loginButton} onClick={() => setLoginOpen(true)} aria-haspopup="dialog">
-          <LogIn size={20} aria-hidden="true" /> Iniciar sesión
+        <button type="button" className={styles.loginButton} disabled={!online} onClick={() => setLoginOpen(true)} aria-haspopup="dialog">
+          Iniciar sesión <ArrowRight size={20} aria-hidden="true" />
         </button>
       </div>
       <BottomSheet
@@ -130,11 +197,11 @@ export function PublicInicioScreen({
 }
 
 export function InicioScreen({
-  account,
+  nombre,
   menus = [],
   menusError = null,
 }: {
-  account: InicioAccount;
+  nombre: string;
   menus?: MenuDelDiaRow[];
   menusError?: string | null;
 }) {
@@ -144,22 +211,21 @@ export function InicioScreen({
     revisiones,
     upsells,
     revisionActivity,
+    error,
+    localAvailable,
     activityError,
     refreshing,
     refresh,
     openRevision,
-    selectedRevision,
   } = useRevisiones();
   const [showAll, setShowAll] = useState(false);
-  const [accountOpen, setAccountOpen] = useState(false);
+  const [board, setBoard] = useState<"hoy" | "pendientes">("hoy");
   const [days, setDays] = useState(7);
   const [opening, setOpening] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const openingRef = useRef<number | null>(null);
-  const fromSheet = useRef(false);
   const screenRef = useRef<HTMLElement>(null);
   const pullRef = useRef<HTMLDivElement>(null);
-  const greeting = useSyncExternalStore(subscribeClock, greetingNow, greetingNow);
   const memo = useOperacionesMemo(true);
   const memoRows = memo.confirmado && memo.rows ? memo.rows : null;
   const groups = useMemo(
@@ -168,8 +234,6 @@ export function InicioScreen({
   );
   const totalHoy = contarCasitasHoy(groups);
   const pendientes = casitasSinRevision(revisionActivity, today, days);
-  const firstName = account.nombre.trim().split(/\s+/)[0] || account.nombre;
-  const rol = account.rol?.trim();
 
   usePullToRefresh(
     screenRef,
@@ -178,18 +242,11 @@ export function InicioScreen({
     refreshing,
   );
 
-  useEffect(() => {
-    if (selectedRevision || !fromSheet.current) return;
-    fromSheet.current = false;
-    setShowAll(true);
-  }, [selectedRevision]);
-
   const openLatestRevision = async (casita: number) => {
     if (openingRef.current !== null) return;
     openingRef.current = casita;
     setOpening(casita);
     setNotice(null);
-    const wasSheet = showAll;
     const number = String(casita);
     const local = [...revisiones, ...upsells]
       .filter((row) => !row.pendiente && casitaNumber(row.casita) === number)
@@ -199,8 +256,6 @@ export function InicioScreen({
       .sort((left, right) => (right.created_at ?? "").localeCompare(left.created_at ?? ""))[0];
     const localConfirmedLatest = Boolean(local && latestActivity && local.id === latestActivity.id);
     if (localConfirmedLatest && local) {
-      fromSheet.current = wasSheet;
-      if (wasSheet) setShowAll(false);
       openRevision(local);
       openingRef.current = null;
       setOpening(null);
@@ -208,8 +263,6 @@ export function InicioScreen({
     }
     if (!navigator.onLine) {
       if (local) {
-        fromSheet.current = wasSheet;
-        if (wasSheet) setShowAll(false);
         openRevision(local);
       } else {
         setNotice(
@@ -230,8 +283,6 @@ export function InicioScreen({
         setNotice(`Casita ${casita} no tiene revisiones registradas.`);
         return;
       }
-      fromSheet.current = wasSheet;
-      if (wasSheet) setShowAll(false);
       openRevision(result.row);
     } catch {
       setNotice(`Casita ${casita}: no pudimos abrir la última revisión.`);
@@ -241,7 +292,7 @@ export function InicioScreen({
     }
   };
 
-  const pendingItems = (numbers: string[]) =>
+  const pendingItems = (numbers: readonly string[]) =>
     numbers.map((number) => (
       <li key={number}>
         <button
@@ -268,55 +319,71 @@ export function InicioScreen({
           <RefreshCw size={18} strokeWidth={2.2} />
         </span>
       </div>
-      <header className={styles.hero}>
-        <div className={styles.heroTop}>
-          <div className={styles.heroCopy}>
-            <time dateTime={today}>{menuDateHeading(today)}</time>
-            <h1>
-              {greeting}, {firstName}
-            </h1>
-          </div>
-          <button
-            type="button"
-            className={styles.avatar}
-            onClick={() => setAccountOpen(true)}
-            aria-haspopup="dialog"
-            aria-label={`Abrir cuenta de ${account.nombre}`}
-          >
-            <span className={styles.avatarInitials} aria-hidden="true">{initials(account.nombre)}</span>
-            <ChevronDown size={16} strokeWidth={2.2} aria-hidden="true" />
-          </button>
-        </div>
+      <header className={styles.welcome}>
+        <Greeting today={today} nombre={nombre} />
+        <ConsejoDelDia initialDay={today} online={online} />
       </header>
-      <ConsejoDelDia initialDay={today} online={online} headingLevel={2} />
-      <MenuDelDia
-        initialMenus={menus}
-        initialError={menusError}
-        today={today}
-        online={online}
-      />
-      <HoyCasitas groups={groups} total={totalHoy} />
-      <section id="pending-casitas" className={styles.board} aria-labelledby="pending-casitas-title">
-        <div className={styles.sectionHeading}>
-          <h2 id="pending-casitas-title">Sin revisión</h2>
-          <div className={styles.segmented} role="group" aria-label="Días sin revisión">
-            {DAY_OPTIONS.map((option) => (
-              <button
-                key={option}
-                type="button"
-                aria-pressed={days === option}
-                onClick={() => setDays(option)}
-              >
-                {option} días
-              </button>
-            ))}
+      <MenuDelDia initialMenus={menus} initialError={menusError} today={today} online={online} />
+      <div
+        className={styles.tabs}
+        role="tablist"
+        aria-label="Casitas"
+        onKeyDown={(event) => {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const selectToday = event.key === "Home" || (event.key !== "End" && board === "pendientes");
+          setBoard(selectToday ? "hoy" : "pendientes");
+          event.currentTarget.querySelectorAll("button")[selectToday ? 0 : 1].focus();
+        }}
+      >
+        <button
+          id="hoy-tab"
+          type="button"
+          role="tab"
+          aria-controls="hoy-casitas"
+          aria-selected={board === "hoy"}
+          tabIndex={board === "hoy" ? 0 : -1}
+          onClick={() => setBoard("hoy")}
+        >
+          Casitas de hoy
+          {(totalHoy > 0 || localAvailable || (!error && !refreshing)) && <span>{totalHoy}</span>}
+        </button>
+        <button
+          id="pending-tab"
+          type="button"
+          role="tab"
+          aria-controls="pending-casitas"
+          aria-selected={board === "pendientes"}
+          tabIndex={board === "pendientes" ? 0 : -1}
+          onClick={() => setBoard("pendientes")}
+        >
+          Sin revisión {pendientes && <span>{pendientes.length}</span>}
+        </button>
+      </div>
+      <div id="hoy-casitas" role="tabpanel" aria-labelledby="hoy-tab" hidden={board !== "hoy"}>
+        <HoyCasitas groups={groups} />
+      </div>
+      <section id="pending-casitas" role="tabpanel" hidden={board !== "pendientes"} aria-labelledby="pending-tab">
+        <div className={`${styles.card} ${styles.pendingCard}`}>
+          <div className={styles.sectionHeading}>
+            <h2>Más de {days} días</h2>
+            <div className={styles.segmented} role="group" aria-label="Días sin revisión">
+              {DAY_OPTIONS.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={days === option}
+                  onClick={() => { setDays(option); setShowAll(false); setNotice(null); }}
+                >
+                  {option} días
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-        <div className={styles.card}>
           {pendientes === null ? (
             refreshing ? (
               <div className={styles.skeletonGrid} role="status" aria-label="Actualizando">
-                {Array.from({ length: 10 }, (_, index) => <span key={index} />)}
+                {Array.from({ length: HOY_GRUPO_CHIP_LIMITE }, (_, index) => <span key={index} />)}
               </div>
             ) : (
               <div className={styles.empty} role="status">
@@ -346,72 +413,19 @@ export function InicioScreen({
               ) : (
                 <>
                   <p className={styles.hint}>Toca una casita para abrir su última revisión.</p>
-                  <ul className={styles.pendingGrid} aria-label="Casitas sin revisión reciente">
-                    {pendingItems(pendientes.slice(0, 10))}
+                  <ul id="hoy-chips-pendientes" className={styles.pendingGrid} aria-label="Casitas sin revisión reciente">
+                    {pendingItems(chipsVisiblesGrupo(pendientes, showAll))}
                   </ul>
                   {notice && <p className={styles.notice} role="status">{notice}</p>}
                 </>
               )}
-              {pendientes.length > 10 && (
-                <button className={styles.showAll} type="button" aria-haspopup="dialog" onClick={() => { setNotice(null); setShowAll(true); }}>
-                  Ver todas
-                  <span>
-                    {pendientes.length}
-                    <ChevronRight size={18} aria-hidden="true" />
-                  </span>
-                </button>
+              {grupoMuestraExpansion(pendientes.length) && (
+                <ExpandCasitas id="pendientes" expanded={showAll} onToggle={() => setShowAll(!showAll)} />
               )}
             </>
           )}
         </div>
       </section>
-      <BottomSheet
-        open={showAll}
-        onClose={() => {
-          if (openingRef.current !== null) return;
-          setShowAll(false);
-          setNotice(null);
-        }}
-        title={`Más de ${days} días sin revisión`}
-      >
-        {showAll && pendientes !== null && (
-          <>
-            <ul className={`${styles.pendingGrid} ${styles.sheetGrid}`} aria-label="Todas las casitas sin revisión reciente">
-              {pendingItems(pendientes)}
-            </ul>
-            {notice && <p className={styles.notice} role="status">{notice}</p>}
-          </>
-        )}
-      </BottomSheet>
-      <BottomSheet open={accountOpen} onClose={() => setAccountOpen(false)} title="Cuenta">
-        <div className={styles.accountProfile}>
-          <span className={styles.avatarLarge} aria-hidden="true">
-            {initials(account.nombre)}
-          </span>
-          <div>
-            <strong>{account.nombre}</strong>
-            <span>{(rol && ROLE_LABELS[rol]) || "Sesión iniciada"}</span>
-          </div>
-        </div>
-        {account.error && (
-          <p className={`auth-error ${styles.accountError}`} role="alert">
-            {account.error}
-          </p>
-        )}
-        <button
-          type="button"
-          className={styles.logoutButton}
-          disabled={account.loggingOut}
-          onClick={account.onLogout}
-        >
-          {account.loggingOut ? (
-            <LoaderCircle size={19} className="auth-spinner" aria-hidden="true" />
-          ) : (
-            <LogOut size={19} aria-hidden="true" />
-          )}
-          {account.loggingOut ? "Cerrando sesión" : "Cerrar sesión"}
-        </button>
-      </BottomSheet>
     </section>
   );
 }

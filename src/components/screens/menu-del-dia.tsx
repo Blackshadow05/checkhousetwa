@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ChevronRight, UtensilsCrossed } from "lucide-react";
+import { ChevronRight, Utensils } from "lucide-react";
 import { fetchInicioMenus } from "@/app/actions/menus";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { idbGet, idbPut, IDB_STORES } from "@/lib/idb/database";
@@ -17,9 +17,9 @@ function MenuDishes({ comidas }: { comidas: string[] }) {
   }
 
   return (
-    <ul className="menu-dishes">
-      {comidas.map((dish) => (
-        <li key={dish}>{dish}</li>
+    <ul className={styles.dishes}>
+      {comidas.map((dish, index) => (
+        <li key={`${index}-${dish}`}>{dish}</li>
       ))}
     </ul>
   );
@@ -46,115 +46,59 @@ export function MenuDelDia({
       initialMenus[0]?.fecha ??
       today,
   );
-  const persisted = useRef(false);
-  const fromCache = useRef(false);
-  const previousToday = useRef(today);
+  const requestId = useRef(0);
   const titleId = useId();
 
   if (previousInitial.menus !== initialMenus || previousInitial.error !== initialError) {
     setPreviousInitial({ menus: initialMenus, error: initialError });
-    setMenus(initialMenus);
+    if (!initialError) setMenus(initialMenus);
     setError(initialError);
   }
 
-  const persist = useCallback(async (rows: MenuDelDia[]) => {
-    try {
-      await idbPut<Snapshot>(IDB_STORES.snapshots, {
-        id: "menus",
-        rows,
-        savedAt: new Date().toISOString(),
-      });
-    } catch {
-      return;
-    }
-  }, []);
-
   const refreshMenus = useCallback(async () => {
     if (!navigator.onLine) return;
+    const request = ++requestId.current;
     setRefreshing(true);
     try {
       const result = await fetchInicioMenus();
-      if (result.error) return;
-      fromCache.current = false;
-      previousToday.current = today;
-      setMenus(result.menus);
-      setError(null);
-      await persist(result.menus);
+      if (request !== requestId.current) return;
+      setError(result.error);
+      if (!result.error) setMenus(result.menus);
     } catch {
-      return;
+      if (request === requestId.current) setError("No se pudo actualizar el menú");
     } finally {
-      setRefreshing(false);
+      if (request === requestId.current) setRefreshing(false);
     }
-  }, [persist, today]);
+  }, []);
 
   useEffect(() => {
-    if (!persisted.current && initialMenus.length > 0 && !initialError) {
-      persisted.current = true;
-      fromCache.current = false;
-      void persist(initialMenus);
-    }
-  }, [initialError, initialMenus, persist]);
+    if (error || !online) return;
+    void idbPut<Snapshot>(IDB_STORES.snapshots, {
+      id: "menus", rows: menus, savedAt: new Date().toISOString(),
+    }).catch(() => {});
+  }, [error, menus, online]);
 
   useEffect(() => {
+    if (menus.length || (!error && online)) return;
     let cancelled = false;
-    const restore = async () => {
-      if (!initialError && navigator.onLine) return;
-      try {
-        const cached = await idbGet<Snapshot>(IDB_STORES.snapshots, "menus");
-        if (cancelled || !cached?.rows.length) return;
-        fromCache.current = true;
-        setMenus(cached.rows);
-        setError(null);
-      } catch {
-        return;
-      }
-    };
-    void restore();
-    return () => {
-      cancelled = true;
-    };
-  }, [initialError]);
+    void idbGet<Snapshot>(IDB_STORES.snapshots, "menus").then((cached) => {
+      if (!cancelled && cached?.rows.length) setMenus(cached.rows);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [error, menus.length, online]);
 
+  const lastDay = useRef(today);
   useEffect(() => {
-    const reload = async () => {
-      try {
-        const result = await fetchInicioMenus();
-        if (result.error) return;
-        fromCache.current = false;
-        previousToday.current = today;
-        setMenus(result.menus);
-        setError(null);
-        await persist(result.menus);
-      } catch {
-        return;
-      }
-    };
-    window.addEventListener("casitas:menus-actualizados", reload);
-    return () => window.removeEventListener("casitas:menus-actualizados", reload);
-  }, [persist, today]);
-
-  useEffect(() => {
-    const todayChanged = previousToday.current !== today;
-    if (!online || (!error && !fromCache.current && !todayChanged)) return;
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const result = await fetchInicioMenus();
-        if (cancelled || result.error) return;
-        fromCache.current = false;
-        previousToday.current = today;
-        setMenus(result.menus);
-        setError(null);
-        await persist(result.menus);
-      } catch {
-        return;
-      }
-    };
-    void refresh();
+    const newDay = lastDay.current !== today;
+    lastDay.current = today;
+    if (newDay || initialError) void refreshMenus();
+    window.addEventListener("online", refreshMenus);
+    window.addEventListener("casitas:menus-actualizados", refreshMenus);
     return () => {
-      cancelled = true;
+      window.removeEventListener("online", refreshMenus);
+      window.removeEventListener("casitas:menus-actualizados", refreshMenus);
     };
-  }, [error, online, persist, today]);
+  }, [initialError, refreshMenus, today]);
 
   const todayMenu = useMemo(
     () => menus.find((menu) => menu.fecha === today) ?? null,
@@ -186,120 +130,66 @@ export function MenuDelDia({
     setOpen(true);
   };
 
-  if (menus.length === 0) {
-    return (
-      <section className={styles.board} aria-labelledby={titleId}>
-        <div className={styles.sectionHeading}>
-          <h2 id={titleId}>Menú del día</h2>
-        </div>
-        <div className={styles.card}>
-          <div className={styles.empty}>
-            <span className={styles.emptyIcon}>
-              <UtensilsCrossed size={20} aria-hidden="true" />
-            </span>
-            <p>{error ? "Menú no disponible" : "Sin menú para hoy"}</p>
-          </div>
-        </div>
-      </section>
-    );
-  }
-
   const featured = todayMenu ?? upcoming[0] ?? null;
-  const dishCount = featured?.comidas.length ?? 0;
+  const label = featured && !todayMenu ? "Próximo menú" : "Menú del día";
+  const icon = <span className={styles.menuIcon}><Utensils size={18} aria-hidden="true" /></span>;
+  const status = (!online || error) && menus.length > 0 && (
+    <p className={styles.savedStatus} role="status">Menú guardado en este dispositivo</p>
+  );
+  const empty = (
+    <div className={styles.empty}>
+      <p role="status">
+        {!online && !menus.length ? "No hay menús guardados" : error ? "Menú no disponible" : "Sin menú para hoy"}
+      </p>
+      {online && (
+        <button className={styles.textButton} type="button" disabled={refreshing} onClick={refreshMenus}>
+          {refreshing ? "Actualizando…" : error ? "Reintentar" : "Actualizar"}
+        </button>
+      )}
+    </div>
+  );
 
   return (
-    <section className={styles.board} aria-labelledby={titleId}>
-      <div className={styles.sectionHeading}>
-        <h2 id={titleId}>{featured && !todayMenu ? "Próximo menú" : "Menú del día"}</h2>
-      </div>
-      {featured ? (
-        <button
-          type="button"
-          className={`${styles.card} ${styles.menuCard}`}
-          onClick={openMenus}
-          aria-haspopup="dialog"
-          aria-label={
-            todayMenu
-              ? `Menú de hoy, ${todayMenu.comidas.join(", ") || "sin platos"}. Ver menús de los siguientes días`
-              : `Menú del ${menuDateHeading(featured.fecha)}. Ver menús`
-          }
-        >
-          <span className={styles.menuTop}>
-            <span className={styles.iconTile}>
-              <UtensilsCrossed size={20} aria-hidden="true" />
-            </span>
-            <span className={styles.menuTitle}>
-              <strong>{todayMenu ? "Hoy" : menuDateHeading(featured.fecha)}</strong>
-              <span>
-                {dishCount === 0 ? "Sin platos" : dishCount === 1 ? "1 plato" : `${dishCount} platos`}
-                {menus.length > 1 ? " · Ver otros días" : ""}
-              </span>
-            </span>
-            <ChevronRight size={20} className={styles.chevron} aria-hidden="true" />
-          </span>
-          {dishCount > 0 && (
-            <span className={styles.dishes}>
-              {featured.comidas.map((dish) => (
-                <span key={dish}>{dish}</span>
-              ))}
-            </span>
+    <>
+      <section className={styles.card} aria-labelledby={titleId}>
+        <div className={styles.menuHeading}>
+          {icon}
+          <h2 id={titleId}>{label}</h2>
+          {menus.length > 0 && (
+            <button type="button" className={styles.textButton} onClick={openMenus} aria-haspopup="dialog">
+              {featured ? menus.length > 1 ? "Otros días" : "Ver menú" : "Ver último"}
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
           )}
-        </button>
-      ) : (
-        <div className={styles.card}>
-          <div className={styles.empty}>
-            <span className={styles.emptyIcon}>
-              <UtensilsCrossed size={20} aria-hidden="true" />
-            </span>
-            <p>No hay menú publicado para hoy</p>
-            <button
-              type="button"
-              className={styles.textButton}
-              onClick={openMenus}
-              aria-haspopup="dialog"
-            >
-              Ver último
-            </button>
-            {online && (
+        </div>
+        {status}
+        {featured && !todayMenu && <p className={styles.menuDate}>{menuDateHeading(featured.fecha)}</p>}
+        {featured ? <MenuDishes comidas={featured.comidas} /> : empty}
+      </section>
+      <BottomSheet open={open} onClose={() => setOpen(false)} title="Menús" swipeToClose>
+        {status}
+        {menus.length > 0 && (
+          <div className={styles.menuDays} role="group" aria-label="Días con menú">
+            {menus.map((menu) => (
               <button
+                key={menu.id}
                 type="button"
-                className={styles.textButton}
-                disabled={refreshing}
-                onClick={() => void refreshMenus()}
+                aria-pressed={selectedMenu?.fecha === menu.fecha}
+                onClick={() => setSelectedFecha(menu.fecha)}
               >
-                {refreshing ? "Actualizando…" : "Actualizar"}
+                {menuChipLabel(menu.fecha, today)}
               </button>
-            )}
+            ))}
           </div>
-        </div>
-      )}
-
-      <BottomSheet
-        open={open}
-        onClose={() => setOpen(false)}
-        title="Menús"
-        swipeToClose
-      >
-        <div className="menu-day-chips" aria-label="Días con menú">
-          {menus.map((menu) => (
-            <button
-              key={menu.id}
-              type="button"
-              aria-pressed={selectedMenu?.fecha === menu.fecha}
-              className={selectedMenu?.fecha === menu.fecha ? "is-selected" : ""}
-              onClick={() => setSelectedFecha(menu.fecha)}
-            >
-              {menuChipLabel(menu.fecha, today)}
-            </button>
-          ))}
-        </div>
+        )}
+        {!featured && empty}
         {selectedMenu && (
-          <div className="menu-sheet-body">
-            <h3>{menuDateHeading(selectedMenu.fecha)}</h3>
+          <div aria-live="polite">
+            <h3 className={styles.menuDate}>{menuDateHeading(selectedMenu.fecha)}</h3>
             <MenuDishes comidas={selectedMenu.comidas} />
           </div>
         )}
       </BottomSheet>
-    </section>
+    </>
   );
 }

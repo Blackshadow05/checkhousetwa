@@ -1,6 +1,6 @@
 import type { HoyBoardChip, HoyBoardGroup } from "@/lib/revisiones-display";
 
-export const HOY_GRUPO_CHIP_LIMITE = 12;
+export const HOY_GRUPO_CHIP_LIMITE = 14;
 
 export function conteoEncabezadoGrupo(group: Pick<HoyBoardGroup, "rows">): number {
   return group.rows.length;

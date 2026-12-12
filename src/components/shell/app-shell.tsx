@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { checkCurrentUsuario, logoutUsuario } from "@/app/actions/usuarios";
 import type { RetornoGoogle } from "@/components/auth/login-form";
-import { InicioScreen, PublicInicioScreen, type InicioAccount } from "@/components/screens/inicio-screen";
+import { InicioAccountButton, InicioScreen, PublicInicioScreen, type InicioAccount } from "@/components/screens/inicio-screen";
 import { BottomNavigation } from "@/components/shell/bottom-navigation";
 import { Fab, NewRevisionFab } from "@/components/shell/fab";
 import { Header } from "@/components/shell/header";
@@ -73,7 +72,7 @@ function AppShellFrame({
   menusError: string | null;
   session: UsuarioShell;
 }) {
-  const { selectedRevision, enviarRevision, pendientes, confirmadas } = useRevisiones();
+  const { selectedRevision, enviarRevision, pendientes, confirmadas, refreshing, error } = useRevisiones();
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<RevisionMode>("manual");
   const [shareEvidence, setShareEvidence] = useState<{ id: string; casita: string; files: File[] } | null>(null);
@@ -211,7 +210,7 @@ function AppShellFrame({
       />
     ),
     inicio: (
-      <InicioScreen account={account} menus={menusInicio} menusError={menusError} />
+      <InicioScreen nombre={account.nombre} menus={menusInicio} menusError={menusError} />
     ),
     revisiones: <RevisionesScreen
       onContinuarGuardada={(draft) => {
@@ -244,7 +243,9 @@ function AppShellFrame({
           if (event.target === event.currentTarget) onEntered();
         }}
       >
-        <Header />
+        <Header home={navigation.screen === "inicio"} refreshing={refreshing} error={error}>
+          {navigation.screen === "inicio" && <InicioAccountButton account={account} />}
+        </Header>
         <main className="app-main">
           {SCREEN_ORDER.map((id) => (
             <div
@@ -274,7 +275,7 @@ function AppShellFrame({
               }}
               hidden={navigation.screen !== id || formVisible}
               inert={navigation.screen !== id || formVisible ? true : undefined}
-              className="app-screen"
+              className={id === "inicio" ? "app-screen is-home" : "app-screen"}
               aria-label={SCREENS[id].title}
               tabIndex={-1}
             >
@@ -443,16 +444,7 @@ export function AppShell({
   if (restoringOffline) return (
     <div className="app-shell">
       <div className="app-shell-frame">
-        <header className="app-header">
-          <div className="header-inner">
-            <div className="app-brand">
-              <span className="brand-mark">
-                <Image src="/icons/icon-192.png" alt="" width={44} height={44} priority />
-              </span>
-              <p className="brand-name">Casitas</p>
-            </div>
-          </div>
-        </header>
+        <Header home />
         <main className="app-main">
           <div className="app-screen">
             <p className="sr-only" role="status">Cargando tu sesión guardada…</p>
@@ -465,16 +457,7 @@ export function AppShell({
   if (!user) return (
     <div className="app-shell">
       <div className="app-shell-frame">
-        <header className="app-header">
-          <div className="header-inner">
-            <div className="app-brand">
-              <span className="brand-mark">
-                <Image src="/icons/icon-192.png" alt="" width={44} height={44} priority />
-              </span>
-              <p className="brand-name">Casitas</p>
-            </div>
-          </div>
-        </header>
+        <Header home />
         <PublicInicioScreen menus={menusInicio} menusError={menusError} today={liveDay} retornoGoogle={retornoGoogle} onSuccess={(authenticatedUser) => {
           sessionGeneration.current += 1;
           setRestoredFromOffline(false);

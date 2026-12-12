@@ -23,12 +23,10 @@ function subscribeDay(callback: () => void) {
   };
 }
 
-export function ConsejoDelDia({ initialDay, online, headingLevel = 1 }: {
+export function ConsejoDelDia({ initialDay, online }: {
   initialDay: string;
   online: boolean;
-  headingLevel?: 1 | 2;
 }) {
-  const Heading = headingLevel === 1 ? "h1" : "h2";
   const day = useSyncExternalStore(subscribeDay, consejoDay, () => initialDay);
   const [catalog, setCatalog] = useState(CONSEJOS_DIARIOS);
   useEffect(() => {
@@ -42,10 +40,15 @@ export function ConsejoDelDia({ initialDay, online, headingLevel = 1 }: {
     return () => { cancelled = true; };
   }, [online]);
   const tip = consejoForDay(day, catalog);
+  const icon = <span className={styles.adviceIcon}><Lightbulb size={19} aria-hidden="true" /></span>;
+
   return (
-    <header className={`${styles.hero} ${styles.advice}`} aria-labelledby="daily-advice-title">
-      <Heading id="daily-advice-title"><Lightbulb size={18} aria-hidden="true" />Consejo del día</Heading>
-      <p>{tip.consejo}</p>
-    </header>
+    <section className={styles.advice} aria-labelledby="daily-advice-title">
+      {icon}
+      <div>
+        <h2 id="daily-advice-title">Consejo del día</h2>
+        <p>{tip.consejo}</p>
+      </div>
+    </section>
   );
 }
