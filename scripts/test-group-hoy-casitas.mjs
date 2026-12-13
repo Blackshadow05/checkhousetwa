@@ -705,20 +705,107 @@ const tests = [
     },
   },
   {
-    name: "keepInicioRevisiones conserva Check in/out/Upsell de 60 días y descarta lo demás",
+    name: "keepInicioRevisiones conserva montajes y última revisión confirmada de 60 días y descarta el resto",
     run() {
       const checkIn = revision({ id: "est-in", casita: "49", caja_fuerte: "Check in", created_at: "2026-10-20 18:08" });
       const checkOut = revision({ id: "est-out", casita: "7", caja_fuerte: "Check out", created_at: "2026-10-15 10:00" });
       const upsell = revision({ id: "est-up", casita: "8", caja_fuerte: "Upsell", created_at: "2026-10-10 10:00" });
       const viejo = revision({ id: "est-viejo", casita: "9", caja_fuerte: "Check in", created_at: "2026-08-01 10:00" });
-      const ruido = revision({ id: "est-si", casita: "10", caja_fuerte: "Si", created_at: "2026-10-18 10:00" });
+      const ultimaSi = revision({ id: "est-si-ultima", casita: "10", caja_fuerte: "Si", created_at: "2026-10-18 10:00" });
+      const ruido = revision({ id: "est-si-vieja", casita: "10", caja_fuerte: "Si", created_at: "2026-10-17 10:00" });
+      const ruidoConReciente = revision({ id: "est-si-reemplazada", casita: "20", caja_fuerte: "Si", created_at: "2026-10-18 10:00" });
       const pendiente = revision({ id: "est-pend", casita: "11", caja_fuerte: "Check in", created_at: "2026-10-19 10:00", pendiente: true });
       const recientes = Array.from({ length: INICIO_LIST_LIMIT }, (_, index) =>
         revision({ id: `est-n-${index}`, casita: String(20 + (index % 20)), caja_fuerte: "Si", created_at: `${HOY} 10:${String(index % 60).padStart(2, "0")}` }),
       );
-      const ids = new Set(keepInicioRevisiones([checkIn, checkOut, upsell, viejo, ruido, pendiente, ...recientes], HOY).map((row) => row.id));
-      for (const id of ["est-in", "est-out", "est-up"]) assert.equal(ids.has(id), true, id);
-      for (const id of ["est-viejo", "est-si", "est-pend"]) assert.equal(ids.has(id), false, id);
+      const ids = new Set(
+        keepInicioRevisiones(
+          [checkIn, checkOut, upsell, viejo, ultimaSi, ruido, ruidoConReciente, pendiente, ...recientes],
+          HOY,
+        ).map((row) => row.id),
+      );
+      for (const id of ["est-in", "est-out", "est-up", "est-si-ultima"]) assert.equal(ids.has(id), true, id);
+      for (const id of ["est-viejo", "est-si-vieja", "est-si-reemplazada", "est-pend"]) assert.equal(ids.has(id), false, id);
+    },
+  },
+  {
+    name: "Casita con Check in previo y Si / No / Guardar Upsell fuera del top 100 no sale en Pendiente de Guardar",
+    run() {
+      const hoy = "2026-12-12";
+      const memo = [
+        memoFila({ casita: "12", tipo: "In house Guests", fecha_memo: hoy, llegada_fecha: "2026-12-10", salida_fecha: "2026-12-15" }),
+      ];
+      const casita50CheckIn = revision({ id: "c50-ci", casita: "50", caja_fuerte: "Check in", created_at: "2026-12-04 20:51:00" });
+      const casita50SiViejo = revision({ id: "c50-si-1", casita: "50", caja_fuerte: "Si", created_at: "2026-12-05 20:25:00" });
+      const casita50SiUltimo = revision({ id: "c50-si-2", casita: "50", caja_fuerte: "Si", created_at: "2026-12-06 10:26:00" });
+      const casita48CheckIn = revision({ id: "c48-ci", casita: "48", caja_fuerte: "Check in", created_at: "2026-12-03 18:00:00" });
+      const casita48No = revision({ id: "c48-no", casita: "48", caja_fuerte: "No", created_at: "2026-12-06 10:00:00" });
+      const casita2Upsell = revision({ id: "c2-up", casita: "2", caja_fuerte: "Upsell", created_at: "2026-12-02 15:00:00" });
+      const casita2GuardarUpsell = revision({ id: "c2-gu", casita: "2", caja_fuerte: "Guardar Upsell", created_at: "2026-12-06 09:30:00" });
+      const casita22BackToBack = revision({ id: "c22-b2b", casita: "22", caja_fuerte: "Back to Back", created_at: "2026-12-05 11:00:00" });
+      const recientes = Array.from({ length: INICIO_LIST_LIMIT + 10 }, (_, index) =>
+        revision({
+          id: `top-${index}`,
+          casita: String(10 + (index % 10)),
+          caja_fuerte: "Si",
+          created_at: `2026-12-11 ${String(10 + Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}:00`,
+        }),
+      );
+      const kept = keepInicioRevisiones(
+        [
+          casita50CheckIn,
+          casita50SiViejo,
+          casita50SiUltimo,
+          casita48CheckIn,
+          casita48No,
+          casita2Upsell,
+          casita2GuardarUpsell,
+          casita22BackToBack,
+          ...recientes,
+        ],
+        hoy,
+      );
+      const keptIds = new Set(kept.map((row) => row.id));
+      assert.equal(keptIds.has("c50-si-2"), true);
+      assert.equal(keptIds.has("c50-si-1"), false);
+      assert.equal(keptIds.has("c48-no"), true);
+      assert.equal(keptIds.has("c2-gu"), true);
+      assert.equal(keptIds.has("c22-b2b"), true);
+
+      const groups = groupHoyCasitasConMemo(kept, hoy, [], memo);
+      const pendientes = chipsSeccion(groups, "ocupacion", "pendiente_guardar").map((chip) => chip.casita);
+      assert.equal(pendientes.includes("50"), false);
+      assert.equal(pendientes.includes("48"), false);
+      assert.equal(pendientes.includes("2"), false);
+      assert.equal(pendientes.includes("22"), true);
+      assert.equal(chips(groups, "upsell").some((chip) => chip.casita === "2"), false);
+    },
+  },
+  {
+    name: "Una revisión pendiente reciente no desplaza el último Si confirmado fuera del top 100",
+    run() {
+      const hoy = "2026-12-12";
+      const memo = [
+        memoFila({ casita: "12", tipo: "In house Guests", fecha_memo: hoy, llegada_fecha: "2026-12-10", salida_fecha: "2026-12-15" }),
+      ];
+      const checkInViejo = revision({ id: "c50-p-ci", casita: "50", caja_fuerte: "Check in", created_at: "2026-12-04 20:51:00" });
+      const siConfirmado = revision({ id: "c50-p-si", casita: "50", caja_fuerte: "Si", created_at: "2026-12-06 10:26:00" });
+      const borradorPendiente = revision({ id: "c50-p-pend", casita: "50", caja_fuerte: "—", created_at: "2026-12-12 09:00:00", pendiente: true });
+      const recientes = Array.from({ length: INICIO_LIST_LIMIT + 5 }, (_, index) =>
+        revision({
+          id: `pend-top-${index}`,
+          casita: String(10 + (index % 10)),
+          caja_fuerte: "Si",
+          created_at: `2026-12-11 ${String(10 + Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}:00`,
+        }),
+      );
+      const kept = keepInicioRevisiones([borradorPendiente, checkInViejo, siConfirmado, ...recientes], hoy);
+      assert.equal(kept.some((row) => row.id === "c50-p-si"), true);
+      const groups = groupHoyCasitasConMemo(kept, hoy, [], memo);
+      assert.equal(
+        chipsSeccion(groups, "ocupacion", "pendiente_guardar").some((chip) => chip.casita === "50"),
+        false,
+      );
     },
   },
   {

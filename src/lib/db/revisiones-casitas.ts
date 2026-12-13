@@ -63,6 +63,7 @@ export async function listLatestRevisionesCasitas(
   return revisionesCasitas(client)
     .select(INICIO_REVISION_COLUMNS)
     .order("created_at", { ascending: false, nullsFirst: false })
+    .order("id", { ascending: false })
     .limit(limit);
 }
 
@@ -75,6 +76,7 @@ export async function listRevisionesDesde(
     .select(INICIO_REVISION_COLUMNS)
     .gte("created_at", `${fromDay} 00:00:00`)
     .order("created_at", { ascending: false, nullsFirst: false })
+    .order("id", { ascending: false })
     .limit(limit);
 }
 
@@ -90,7 +92,52 @@ export async function listRevisionesDeEstadia(
     .or("caja_fuerte.ilike.check in%,caja_fuerte.ilike.check out%,caja_fuerte.ilike.upsell%")
     .gte("created_at", `${fromDay} 00:00:00`)
     .order("created_at", { ascending: false, nullsFirst: false })
+    .order("id", { ascending: false })
     .limit(limit);
+}
+
+// Último id no pendiente por casita dentro de la ventana de estadía: asegura que
+// un Si / No / Guardar Upsell fuera del top 100 siga prevaleciendo sobre un
+// Check in o Upsell anterior cargado por listRevisionesDeEstadia.
+export async function listLatestRevisionIdsPorCasita(
+  client: Client,
+  fromDay: string,
+): Promise<{ data: Map<string, string> | null; error: string | null }> {
+  const latestByCasita = new Map<string, string>();
+  const pageSize = 500;
+  for (let page = 0; ; page += pageSize) {
+    const { data, error } = await revisionesCasitas(client)
+      .select("id, casita")
+      .eq("pendiente", false)
+      .gte("created_at", `${fromDay} 00:00:00`)
+      .order("created_at", { ascending: false, nullsFirst: false })
+      .order("id", { ascending: false })
+      .range(page, page + pageSize - 1);
+    if (error) return { data: null, error: error.message };
+    if (!data?.length) break;
+    for (const row of data) {
+      const key = casitaNumber(row.casita);
+      if (key && !latestByCasita.has(key)) latestByCasita.set(key, row.id);
+    }
+    if (data.length < pageSize) break;
+  }
+  return { data: latestByCasita, error: null };
+}
+
+export async function listRevisionesInicioByIds(
+  client: Client,
+  ids: readonly string[],
+): Promise<{ data: RevisionCasitaInicio[] | null; error: string | null }> {
+  if (!ids.length) return { data: [], error: null };
+  const rows: RevisionCasitaInicio[] = [];
+  for (let index = 0; index < ids.length; index += 100) {
+    const { data, error } = await revisionesCasitas(client)
+      .select(INICIO_REVISION_COLUMNS)
+      .in("id", ids.slice(index, index + 100));
+    if (error) return { data: null, error: error.message };
+    rows.push(...(data ?? []));
+  }
+  return { data: rows, error: null };
 }
 
 export async function listCurrentUpsells(client: Client) {
@@ -179,16 +226,26 @@ export async function getInicioRevisiones(today = todayKey()): Promise<{
 }> {
   try {
     const supabase = await createPrivateClient();
-    const [latestResult, recentResult, estadiaResult, upsellsResult, activityResult] = await Promise.allSettled([
+    const estadiaFromDay = shiftDay(today, -INICIO_ESTADIA_DAYS);
+    const [
+      latestResult,
+      recentResult,
+      estadiaResult,
+      latestIdsResult,
+      upsellsResult,
+      activityResult,
+    ] = await Promise.allSettled([
       listLatestRevisionesCasitas(supabase),
       listRevisionesDesde(supabase, shiftDay(today, -INICIO_RECENT_DAYS)),
-      listRevisionesDeEstadia(supabase, shiftDay(today, -INICIO_ESTADIA_DAYS)),
+      listRevisionesDeEstadia(supabase, estadiaFromDay),
+      listLatestRevisionIdsPorCasita(supabase, estadiaFromDay),
       listCurrentUpsells(supabase),
       listRevisionActivity(supabase, today),
     ]);
     const latest = latestResult.status === "fulfilled" ? latestResult.value : null;
     const recent = recentResult.status === "fulfilled" ? recentResult.value : null;
     const estadia = estadiaResult.status === "fulfilled" ? estadiaResult.value : null;
+    const latestIds = latestIdsResult.status === "fulfilled" ? latestIdsResult.value : null;
     const currentUpsells = upsellsResult.status === "fulfilled" ? upsellsResult.value : null;
     const activity = activityResult.status === "fulfilled" ? activityResult.value : null;
 
@@ -203,8 +260,50 @@ export async function getInicioRevisiones(today = todayKey()): Promise<{
       estadia?.error || !estadia?.data
         ? []
         : estadia.data.map((row: RevisionCasitaInicio) => mapInicioRevision(row));
+
+    const loadedIds = new Set<string>();
+    for (const row of latestRows) if (row.id) loadedIds.add(row.id);
+    for (const row of recentRows) if (row.id) loadedIds.add(row.id);
+    for (const row of estadiaRows) if (row.id) loadedIds.add(row.id);
+
+    const missingLatestIds =
+      latestIds && !latestIds.error && latestIds.data
+        ? [...latestIds.data.values()].filter((id) => !loadedIds.has(id))
+        : [];
+    const missingLatestResult = missingLatestIds.length
+      ? await listRevisionesInicioByIds(supabase, missingLatestIds).catch(() => ({
+          data: null,
+          error: "No se pudieron cargar las últimas revisiones por casita",
+        }))
+      : { data: [] as RevisionCasitaInicio[], error: null };
+
+    const latestPorCasitaOk = Boolean(
+      latestIds &&
+        !latestIds.error &&
+        latestIds.data &&
+        !missingLatestResult.error &&
+        missingLatestResult.data,
+    );
+    const missingLatestRows = latestPorCasitaOk
+      ? (missingLatestResult.data ?? []).map((row: RevisionCasitaInicio) =>
+          mapInicioRevision(row),
+        )
+      : [];
+    // Si falló la verificación de última revisión por casita, evitamos cargar
+    // montajes antiguos de casitas fuera del top 100 para no marcar como
+    // "Pendiente de Guardar" una casita cuyo Si/No/Guardar Upsell no llegó.
+    const coveredByLatest = new Set(
+      latestRows
+        .filter((row) => !row.pendiente)
+        .map((row) => casitaNumber(row.casita))
+        .filter(Boolean),
+    );
+    const safeEstadiaRows = latestPorCasitaOk
+      ? estadiaRows
+      : estadiaRows.filter((row) => coveredByLatest.has(casitaNumber(row.casita)));
+
     const revisiones = keepInicioRevisiones(
-      mergeInicioRevisiones(latestRows, recentRows, estadiaRows),
+      mergeInicioRevisiones(latestRows, recentRows, safeEstadiaRows, missingLatestRows),
       today,
     );
     const upsells =

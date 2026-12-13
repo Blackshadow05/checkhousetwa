@@ -8,7 +8,9 @@ export const INICIO_LIST_LIMIT = 100;
 export const INICIO_RECENT_DAYS = 2;
 // Check in / Check out / Upsell se conservan este tiempo aunque queden fuera de
 // las últimas INICIO_LIST_LIMIT filas: "En ocupación" los necesita para saber si
-// la estadía en curso ya tuvo su montaje.
+// la estadía en curso ya tuvo su montaje, y también se conserva la última
+// revisión no pendiente de cada casita dentro de esta ventana para que un
+// Check in o Upsell previo no tape un Si / No / Guardar Upsell posterior.
 export const INICIO_ESTADIA_DAYS = 60;
 
 export const ELECTRONIC_FIELDS = [
@@ -195,7 +197,13 @@ function ultimaPorCasita(rows: readonly InicioRevisionRow[], upsells: readonly I
     const number = casitaNumber(row.casita);
     if (!number) return;
     const actual = ultima.get(number);
-    if (!actual || row.created_at > actual.created_at) ultima.set(number, row);
+    if (
+      !actual ||
+      row.created_at > actual.created_at ||
+      (row.created_at === actual.created_at && (row.id ?? "") > (actual.id ?? ""))
+    ) {
+      ultima.set(number, row);
+    }
   };
   for (const row of rows) tomar(row);
   for (const row of upsells) tomar(row);
@@ -282,8 +290,10 @@ export function mergeInicioRevisiones(
       byId.set(row.id, row);
     }
   }
-  return [...byId.values()].sort((left, right) =>
-    right.created_at.localeCompare(left.created_at),
+  return [...byId.values()].sort(
+    (left, right) =>
+      right.created_at.localeCompare(left.created_at) ||
+      (right.id ?? "").localeCompare(left.id ?? ""),
   );
 }
 
@@ -295,21 +305,28 @@ export function keepInicioRevisiones(
 ): InicioRevisionRow[] {
   const fromDay = shiftIsoDay(today, -recentDays);
   const fromEstadia = shiftIsoDay(today, -INICIO_ESTADIA_DAYS);
-  const sorted = [...rows].sort((left, right) =>
-    right.created_at.localeCompare(left.created_at),
+  const sorted = [...rows].sort(
+    (left, right) =>
+      right.created_at.localeCompare(left.created_at) ||
+      (right.id ?? "").localeCompare(left.id ?? ""),
   );
   const kept: InicioRevisionRow[] = [];
   const seen = new Set<string>();
+  const ultimaVista = new Set<string>();
   for (const [index, row] of sorted.entries()) {
     if (row.id && seen.has(row.id)) continue;
     const day = revisionDay(row.created_at);
     const recent = day !== "sin-fecha" && day >= fromDay;
+    const inEstadiaWindow =
+      !row.pendiente && day !== "sin-fecha" && day >= fromEstadia;
+    const number = !row.pendiente ? casitaNumber(row.casita) : "";
+    const latestForCasita = Boolean(number && !ultimaVista.has(number));
+    if (number) ultimaVista.add(number);
     const montaje =
-      !row.pendiente &&
-      day !== "sin-fecha" &&
-      day >= fromEstadia &&
+      inEstadiaWindow &&
       ["check_in", "check_out", "upsell"].includes(hoyBoardGroup(row.caja_fuerte) ?? "");
-    if (index >= limit && !recent && !montaje) continue;
+    const ultimaDeCasita = inEstadiaWindow && latestForCasita;
+    if (index >= limit && !recent && !montaje && !ultimaDeCasita) continue;
     if (row.id) seen.add(row.id);
     kept.push(row);
   }

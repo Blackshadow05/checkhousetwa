@@ -21,12 +21,17 @@
 }
 
 .hero {
+  --forest: #103e34;
   position: relative;
   container-type: inline-size;
   isolation: isolate;
   overflow: hidden;
   color: #fffefa;
-  background: #163f32;
+  background: var(--forest);
+}
+
+:global([data-theme="dark"]) .hero {
+  --forest: #0b2a27;
 }
 
 .publicScreen .hero {
@@ -34,49 +39,53 @@
 }
 
 .landscape {
-  --sky: #87cfc6;
-  --horizon: #ffda98;
-  --sun: #fff4c3;
-  --forest: #103e34;
-  --grove: #205447;
-  --hills: #3a7a61;
-  --distant: #649884;
-  --water: #91c7ae;
-  --tile: #f29852;
-  --eaves: #a54928;
-  --wall: #ffedc4;
-  --side: #d4a169;
-  --window: #533d2f;
-  --lawn: #91ac55;
-  --leaf: #548853;
   position: absolute;
   inset: 0;
   z-index: -1;
-  width: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--forest);
+}
+
+.landscapeArt {
+  position: absolute;
+  top: 0;
+  right: 0;
   height: 100%;
+  width: auto;
+  max-width: none;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 18%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 18%);
 }
 
-.stars { display: none; }
-
-:global([data-theme="dark"]) .landscape {
-  --sky: #153151;
-  --horizon: #6ca3aa;
-  --sun: #ffefcb;
-  --forest: #0a2927;
-  --grove: #103c39;
-  --hills: #1f5653;
-  --distant: #396d77;
-  --water: #598d96;
-  --tile: #a15f46;
-  --eaves: #593b35;
-  --wall: #e8b87c;
-  --side: #94634e;
-  --window: #ffe690;
-  --lawn: #507856;
-  --leaf: #28604d;
+.landscapeNight {
+  display: none;
 }
 
-:global([data-theme="dark"]) .stars { display: block; }
+:global([data-theme="dark"]) .landscapeDay {
+  display: none;
+}
+
+:global([data-theme="dark"]) .landscapeNight {
+  display: block;
+}
+
+.landscapeShade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    var(--forest) 0%,
+    var(--forest) 25%,
+    color-mix(in srgb, var(--forest) 82%, transparent) 36%,
+    color-mix(in srgb, var(--forest) 42%, transparent) 48%,
+    transparent 62%
+  );
+}
 
 .heroCopy {
   display: flex;
@@ -86,8 +95,7 @@
   gap: 15px;
   min-height: clamp(146px, 42cqi, 225px);
   padding: 20px 41% 20px clamp(17px, 6cqi, 36px);
-  background: linear-gradient(90deg, transparent 38%, #0a33272b 53%, transparent 69%);
-  text-shadow: 0 1px 6px #082c2359;
+  text-shadow: 0 1px 8px #07261e66;
 }
 
 .heroCopy h1 {
