@@ -1,15 +1,17 @@
 "use client";
 
 import { useEffect } from "react";
-import { THEME_BOOT_SCRIPT, applyTheme, msUntilThemeChange, scheduledTheme } from "@/lib/theme-schedule";
+import { THEME_BOOT_SCRIPT, applyTheme, msUntilThemeChange, scheduledDayPhase } from "@/lib/theme-schedule";
 
 export function ThemeSchedule() {
   useEffect(() => {
     let timer = 0;
     const sync = () => {
       window.clearTimeout(timer);
-      applyTheme(scheduledTheme());
-      timer = window.setTimeout(sync, msUntilThemeChange() + 1000);
+      const now = Date.now();
+      const phase = scheduledDayPhase(now);
+      applyTheme(phase === "night" ? "dark" : "light", phase);
+      timer = window.setTimeout(sync, msUntilThemeChange(now) + 1000);
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") sync();

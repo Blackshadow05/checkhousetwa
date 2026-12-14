@@ -30,6 +30,10 @@
   background: var(--forest);
 }
 
+:global([data-day-phase="sunset"]:not([data-theme="dark"])) .hero {
+  --forest: #0f382d;
+}
+
 :global([data-theme="dark"]) .hero {
   --forest: #0b2a27;
 }
@@ -62,11 +66,21 @@
   mask-image: linear-gradient(90deg, transparent 0%, #000 18%);
 }
 
+.landscapeSunset,
 .landscapeNight {
   display: none;
 }
 
-:global([data-theme="dark"]) .landscapeDay {
+:global([data-day-phase="sunset"]:not([data-theme="dark"])) .landscapeDay {
+  display: none;
+}
+
+:global([data-day-phase="sunset"]:not([data-theme="dark"])) .landscapeSunset {
+  display: block;
+}
+
+:global([data-theme="dark"]) .landscapeDay,
+:global([data-theme="dark"]) .landscapeSunset {
   display: none;
 }
 

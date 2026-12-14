@@ -1,20 +1,27 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
+  Binoculars,
   CalendarDays,
-  Check,
+  ChevronDown,
   ChevronRight,
+  ChevronsUpDown,
   CircleAlert,
+  CircleDashed,
+  Clock3,
   ClipboardCheck,
   ClipboardPen,
   CloudOff,
+  HatGlasses,
   LoaderCircle,
   ScanSearch,
   Search,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
   StickyNote,
+  Vault,
   WifiOff,
   X,
 } from "lucide-react";
@@ -29,7 +36,7 @@ import { esPreguntaNatural, useBusquedaInteligente } from "@/hooks/use-busqueda-
 import { useCursorAlFinal } from "@/hooks/use-cursor-al-final";
 import { CAJA_FUERTE_FILTERS, REPORT_FILTERS, type ReportFilter } from "@/lib/revisiones-archive";
 import { chipsDeFiltros } from "@/lib/busqueda-filtros";
-import { fechaAbreviada, fechaTexto } from "@/lib/fechas";
+import { fechaCorta, fechaTexto } from "@/lib/fechas";
 import {
   dayLabel,
   hasRevisionValue,
@@ -60,18 +67,25 @@ const PERIODS = [
 
 const DATE_SEGMENT = PERIODS.length;
 
-const REPORT_GROUPS: { id: string; label: string; options: { id: ReportFilter; label: string }[] }[] = [
-  { id: "caja_fuerte", label: "Caja fuerte", options: [{ id: "caja_fuerte", label: "Todos" }] },
-  { id: "trapo", label: "Trapo de binoculares", options: [{ id: "trapo_si", label: "Hay" }, { id: "trapo_no", label: "No hay" }] },
-  { id: "sombrero", label: "Sombrero", options: [{ id: "sombrero_si", label: "Hay" }, { id: "sombrero_no", label: "No hay" }] },
-  { id: "yute", label: "Bolso de yute", options: [{ id: "yute_si", label: "Hay" }, { id: "yute_dos", label: "Hay 2" }, { id: "yute_no", label: "No hay" }] },
-  { id: "cola", label: "Cola de caballo", options: [{ id: "cola_si", label: "Hay" }, { id: "cola_no", label: "No hay" }] },
-  { id: "notas", label: "Notas", options: [{ id: "nota", label: "Con nota" }, { id: "nota_extra", label: "Con nota extra" }] },
-];
+type ReportOption = { id: ReportFilter; label: string; status?: string };
 
-function reportGroupOf(filter: ReportFilter | null) {
-  return filter ? REPORT_GROUPS.find((group) => group.options.some((option) => option.id === filter)) ?? null : null;
-}
+const REPORT_GROUPS: { label: string; icon: typeof StickyNote; options: ReportOption[] }[] = [
+  {
+    label: "Caja fuerte",
+    icon: Vault,
+    options: [
+      { id: "caja_fuerte", label: "Todos" },
+      ...CAJA_FUERTE_FILTERS.map((status) => ({
+        id: "caja_fuerte" as const, label: statusAppearance(status).label, status,
+      })),
+    ],
+  },
+  { label: "Trapo de binoculares", icon: Binoculars, options: [{ id: "trapo_si", label: "Hay" }, { id: "trapo_no", label: "No hay" }] },
+  { label: "Sombrero", icon: HatGlasses, options: [{ id: "sombrero_si", label: "Hay" }, { id: "sombrero_no", label: "No hay" }] },
+  { label: "Bolso de yute", icon: ShoppingBag, options: [{ id: "yute_si", label: "Hay" }, { id: "yute_dos", label: "Hay 2" }, { id: "yute_no", label: "No hay" }] },
+  { label: "Cola de caballo", icon: CircleDashed, options: [{ id: "cola_si", label: "Hay" }, { id: "cola_no", label: "No hay" }] },
+  { label: "Notas", icon: StickyNote, options: [{ id: "nota", label: "Con nota" }, { id: "nota_extra", label: "Con nota extra" }] },
+];
 
 type ListDirection = "initial" | "none" | "forward" | "back";
 
@@ -86,16 +100,10 @@ function groupByDay(rows: InicioRevisionRow[]) {
   return result;
 }
 
-// "Nota" y "nota extra" se muestran como un único indicador en la fila.
-function tieneNota(row: InicioRevisionRow) {
-  return hasRevisionValue(row.notas) || hasRevisionValue(row.nota_extra);
-}
-
-function NotaChip() {
+function Casita({ numero }: { numero: string }) {
   return (
-    <span className={styles.noteChip} aria-hidden="true">
-      <StickyNote size={12} strokeWidth={2.1} aria-hidden="true" />
-      Nota
+    <span className={styles.plaque} aria-hidden="true">
+      {numero ? <strong className={styles.number}>{numero}</strong> : <ClipboardPen size={20} />}
     </span>
   );
 }
@@ -105,6 +113,72 @@ const PENDING_LABEL: Record<PendingRevision["status"], string> = {
   waiting: "Sin conexión",
   error: "No se guardó",
 };
+
+function FilaRevision({ row, today, mostrarDia, pendiente, onOpen }: {
+  row: InicioRevisionRow;
+  today: string;
+  mostrarDia?: boolean;
+  pendiente?: PendingRevision;
+  onOpen: () => void;
+}) {
+  const estado = statusAppearance(row.caja_fuerte);
+  const dia = revisionDay(row.created_at);
+  const hora = shortTime(row.created_at);
+  const nota = hasRevisionValue(row.notas) || hasRevisionValue(row.nota_extra);
+  const nombre = row.pendiente
+    ? `Marcada por ${row.marcada_por ?? row.quien_revisa}`
+    : row.marcada_por && row.marcada_por !== row.quien_revisa
+      ? `${row.quien_revisa} · marcó ${row.marcada_por}`
+      : row.quien_revisa;
+  const titulo = row.pendiente ? "Por completar" : estado.label;
+  const accion = pendiente ? "Casita" : row.pendiente ? "Completar revisión de Casita" : "Ver revisión de Casita";
+
+  return (
+    <button
+      type="button"
+      className={styles.row}
+      data-tone={row.pendiente ? "pendiente" : estado.tone}
+      data-revision-card={row.id || undefined}
+      aria-disabled={pendiente?.status === "saving" || undefined}
+      onClick={onOpen}
+      aria-label={`${accion} ${row.casita}, ${nombre}, ${dayLabel(dia, today)} ${hora}, ${titulo}${nota ? ", con nota" : ""}${pendiente ? ", " + PENDING_LABEL[pendiente.status] : ""}`}
+    >
+      <Casita numero={row.casita} />
+      <span className={styles.content}>
+        <span className={styles.top}>
+          {row.pendiente ? (
+            <span className={styles.laterChip}>
+              <Clock3 size={14} aria-hidden="true" />
+              {titulo}
+            </span>
+          ) : <StatusBadge value={row.caja_fuerte} />}
+          {nota && (
+            <span className={styles.noteChip}>
+              <StickyNote size={13} aria-hidden="true" />
+              <span>Nota</span>
+            </span>
+          )}
+        </span>
+        <span className={styles.name}>{nombre}</span>
+        {pendiente && (
+          <span className={styles.pending} data-status={pendiente.status}>
+            {pendiente.status === "saving" ? <LoaderCircle size={15} className="revision-spinner" aria-hidden="true" />
+              : pendiente.status === "waiting" ? <CloudOff size={15} aria-hidden="true" />
+                : <CircleAlert size={15} aria-hidden="true" />}
+            {PENDING_LABEL[pendiente.status]}
+          </span>
+        )}
+      </span>
+      <span className={styles.meta}>
+        <span className={styles.time}>
+          {hora}
+          {mostrarDia && <span>{dia === "sin-fecha" ? "Sin fecha" : fechaCorta(dia, today)}</span>}
+        </span>
+        {pendiente?.status !== "saving" && <ChevronRight size={17} aria-hidden="true" />}
+      </span>
+    </button>
+  );
+}
 
 export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onContinuarGuardada }: {
   onEditarPendiente: (draft: RevisionDraft) => void;
@@ -119,6 +193,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
   const puedePreguntar = esPreguntaNatural(archive.searchInput) && busqueda?.pregunta !== archive.searchInput.replace(/\s+/g, " ").trim();
   const { pendientes, reintentarRevision, tomarRevision, descartarRevision } = useRevisiones();
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [collapsedDays, setCollapsedDays] = useState<ReadonlySet<string>>(() => new Set());
   const [pendienteId, setPendienteId] = useState<string | null>(null);
   const [confirmarDescarte, setConfirmarDescarte] = useState(false);
   const [porCompletar, setPorCompletar] = useState<InicioRevisionRow | null>(null);
@@ -146,8 +221,9 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
   const periodIndex = archive.date
     ? DATE_SEGMENT
     : PERIODS.findIndex((item) => item.id === archive.period);
-  const reportCount = archive.reportFilter !== null || archive.status !== null ? 1 : 0;
-  const selectedGroup = reportGroupOf(archive.reportFilter);
+  const activeReport = REPORT_FILTERS.find((item) => item.id === archive.reportFilter);
+  const activeLabel = archive.status ? `Caja fuerte · ${statusAppearance(archive.status).label}` : activeReport?.label;
+
   const [listTransition, setListTransition] = useState<{
     index: number;
     direction: ListDirection;
@@ -183,7 +259,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
 
   // La lista cambia sin scroll (filtros, búsqueda, más filas) y la barra se esconde o aparece: se recalcula ya
   // aplicado el DOM; al terminar la transición de la barra (onTransitionEnd) se recalcula con la posición final.
-  useLayoutEffect(marcarEncabezados, [marcarEncabezados, searchHidden, groups, busqueda, guardadas.length]);
+  useLayoutEffect(marcarEncabezados, [marcarEncabezados, searchHidden, groups, busqueda, guardadas.length, collapsedDays]);
 
   // La altura de la barra fija queda en --search-bar-height (en el contenedor con scroll, que también la usa para su
   // scroll-padding) para que los encabezados de fecha se peguen justo debajo.
@@ -218,8 +294,8 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
     return () => observer.disconnect();
   }, []);
 
-  // Bajar esconde la barra y subir la trae de vuelta, con el mismo umbral que el "+" flotante (app-shell): 8 px
-  // acumulados, y siempre visible cerca del inicio o del final. En el mismo cuadro se marcan los encabezados pegados.
+  // Bajar esconde la barra y subir la trae de vuelta tras 8 px acumulados.
+  // Se mantiene visible cerca del inicio y del final.
   useEffect(() => {
     const root = searchBarRef.current?.closest<HTMLElement>(".app-screen");
     if (!root) return;
@@ -246,16 +322,52 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
     };
   }, [marcarEncabezados]);
 
-  // Al enviar una búsqueda o pregunta el resultado (botón Preguntar, respuesta, contador) está arriba de la pantalla.
+  // Una consulta nueva empieza en el primer resultado, incluso si se escribe desde la barra fija.
   const irAlInicio = () => {
-    searchBarRef.current?.closest(".app-screen")?.scrollTo({
-      top: 0,
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    searchBarRef.current?.closest(".app-screen")?.scrollTo({ top: 0, behavior: "instant" });
+  };
+
+  const prepararFiltro = () => {
+    if (busqueda) inteligente.cerrar();
+    if (collapsedDays.size) setCollapsedDays(new Set());
+    irAlInicio();
+  };
+
+  const toggleDay = (day: string, button: HTMLButtonElement) => {
+    // Si se pliega un día desde su encabezado fijo, conserva a la vista el inicio
+    // del grupo. De lo contrario el salto puede omitir varios días completos.
+    const group = button.closest("section");
+    const root = button.closest(".app-screen");
+    const bar = searchBarRef.current;
+    if (group && root && bar && group.getBoundingClientRect().top < button.getBoundingClientRect().top - 1) {
+      root.scrollTop += group.getBoundingClientRect().top - root.getBoundingClientRect().top - bar.offsetHeight;
+      setSearchAway(false);
+    }
+    setCollapsedDays((current) => {
+      const next = new Set(current);
+      if (next.has(day)) next.delete(day);
+      else next.add(day);
+      return next;
     });
   };
 
-  const cerrarBusquedaSiActiva = () => {
-    if (busqueda) inteligente.cerrar();
+  const renderRevision = (row: InicioRevisionRow, index: number) => {
+    const pendiente = pendingById.get(row.id);
+    return (
+      <FilaRevision
+        key={revisionKey(row, index)}
+        row={row}
+        today={archive.today}
+        mostrarDia={Boolean(busqueda)}
+        pendiente={pendiente}
+        onOpen={() => {
+          if (pendiente) {
+            if (pendiente.status !== "saving") setPendienteId(row.id);
+          } else if (row.pendiente) setPorCompletar(row);
+          else archive.openRevision(row);
+        }}
+      />
+    );
   };
 
   useEffect(() => {
@@ -273,7 +385,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [archiveHasMore, archiveLoadMore, archive.rows.length]);
+  }, [archiveHasMore, archiveLoadMore, archive.rows.length, busqueda]);
 
   useEffect(() => {
     const node = busquedaSentinelRef.current;
@@ -290,7 +402,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
   }, [busquedaConMas, cargarMas, busqueda]);
 
   return (
-    <section className={`home-screen ${styles.screen}`} aria-label="Revisiones" data-search-hidden={searchHidden || undefined}>
+    <section className={styles.screen} aria-label="Revisiones" data-search-hidden={searchHidden || undefined}>
       {!archive.online && (
         <div className="inline-notice" role="status">
           <WifiOff size={17} />
@@ -322,12 +434,12 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
       )}
 
       <div className={styles.titleRow}>
-        <h2>Revisiones</h2>
+        <h1>Revisiones</h1>
         {busqueda?.estado === "lista" ? (
-          <span className={styles.titleCount}>{busqueda.total}</span>
-        ) : !busqueda ? (
-          <span className={styles.titleCount}>{archive.total}</span>
-        ) : null}
+          <span className={styles.titleCount}>{busqueda.total.toLocaleString("es-CR")}</span>
+        ) : !busqueda && !archive.loading ? (
+          <span className={styles.titleCount}>{archive.total.toLocaleString("es-CR")}</span>
+        ) : busqueda?.estado !== "error" && <LoaderCircle className="revision-spinner" size={18} aria-hidden="true" />}
       </div>
       {/* Hijo directo de la sección para que el sticky abarque toda la pantalla y no solo la barra de herramientas. */}
       <div ref={searchStickySentinelRef} aria-hidden="true" />
@@ -356,21 +468,24 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
             if (esPreguntaNatural(archive.searchInput) && archive.online) {
               void inteligente.preguntar(archive.searchInput);
             } else {
-              cerrarBusquedaSiActiva();
+              inteligente.cerrar();
             }
             if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
             irAlInicio();
           }}
         >
-          <label className={styles.search}>
-            <Search size={18} aria-hidden="true" />
+          <div className={styles.search}>
+            <label htmlFor="buscar-revision">
+              <Search size={20} aria-hidden="true" />
+            </label>
             <input
+              id="buscar-revision"
               type="search"
               name="buscar-revision"
               {...cursorAlFinal}
               value={archive.searchInput}
               onChange={(event) => {
-                cerrarBusquedaSiActiva();
+                prepararFiltro();
                 archive.setSearchInput(event.target.value);
               }}
               placeholder="Buscar o preguntar"
@@ -384,25 +499,25 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
                 className={styles.searchClear}
                 aria-label="Limpiar búsqueda"
                 onClick={() => {
+                  prepararFiltro();
                   archive.setSearchInput("");
-                  inteligente.cerrar();
                 }}
               >
                 <X size={14} />
               </button>
             ) : null}
-          </label>
+          </div>
           <button
             type="button"
             className={styles.filterButton}
-            data-active={reportCount > 0 || undefined}
+            data-active={Boolean(activeLabel) || filtersOpen || undefined}
+            aria-haspopup="dialog"
+            aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen(true)}
-            aria-label={`Filtrar revisiones${reportCount ? ", 1 filtro activo" : ""}`}
+            aria-label={activeLabel ? `Filtrar revisiones, filtro activo ${activeLabel}` : "Filtrar revisiones"}
           >
-            <SlidersHorizontal size={19} />
-            {reportCount > 0 ? (
-              <span className={styles.filterDot}>{reportCount}</span>
-            ) : null}
+            <SlidersHorizontal size={21} aria-hidden="true" />
+            {activeLabel && <span className={styles.filterDot} />}
           </button>
         </form>
       </div>
@@ -438,7 +553,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
               type="button"
               aria-pressed={!archive.date && archive.period === item.id}
               onClick={() => {
-                cerrarBusquedaSiActiva();
+                prepararFiltro();
                 archive.setPeriod(item.id);
               }}
             >
@@ -452,28 +567,24 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
             value={archive.date}
             max={archive.today}
             onValueChange={(value) => {
-              cerrarBusquedaSiActiva();
+              prepararFiltro();
               archive.setDate(value);
             }}
-            display={<><CalendarDays size={15} aria-hidden="true" />{archive.date ? fechaAbreviada(archive.date) : "Fecha"}</>}
+            display={archive.date ? fechaCorta(archive.date, archive.today) : (
+              <><CalendarDays size={16} aria-hidden="true" /><span>Fecha</span></>
+            )}
           />
         </div>
-        {(archive.reportFilter || archive.status) && (
+        {activeLabel && !busqueda && (
           <div className={styles.chips}>
-            {archive.reportFilter && (
-              <button type="button" onClick={() => { cerrarBusquedaSiActiva(); archive.setReportFilter(null); }}>
-                {REPORT_FILTERS.find((item) => item.id === archive.reportFilter)?.label}
-                <X size={14} aria-hidden="true" />
-                <span className="sr-only">Quitar filtro</span>
-              </button>
-            )}
-            {archive.status && (
-              <button type="button" onClick={() => { cerrarBusquedaSiActiva(); archive.setStatus(null); }}>
-                {statusAppearance(archive.status).label}
-                <X size={14} aria-hidden="true" />
-                <span className="sr-only">Quitar filtro</span>
-              </button>
-            )}
+            <button
+              type="button"
+              aria-label={`Quitar filtro ${activeLabel}`}
+              onClick={() => { prepararFiltro(); archive.setReportFilter(null); }}
+            >
+              {activeLabel}
+              <X size={16} aria-hidden="true" />
+            </button>
           </div>
         )}
         <span className="sr-only" role="status">
@@ -498,13 +609,13 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
       {guardadas.length > 0 && (
         <section className={styles.saved} aria-label="Revisiones sin terminar">
           <div className={styles.dayHeading}>
-            <h3>Sin terminar</h3>
-            <span>{guardadas.length}</span>
+            <h2>Sin terminar</h2>
+            <span className={styles.dayCount}>{guardadas.length}</span>
           </div>
           <div className={styles.list}>
             {guardadas.map(({ draft, savedAt }) => {
               const casita = draft.values.casita ? String(Number(draft.values.casita)) : "";
-              const hora = new Date(savedAt).toLocaleTimeString("es-CR", { hour: "numeric", minute: "2-digit" });
+              const hora = new Date(savedAt).toLocaleTimeString("es-CR", { hour: "numeric", minute: "2-digit", hourCycle: "h23" });
               const modo = draft.mode === "reconocimiento" ? "Por reconocimiento" : "Ingreso manual";
               return (
                 <button
@@ -515,14 +626,10 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
                   onClick={() => onContinuarGuardada(draft)}
                   aria-label={`Continuar revisión${casita ? ` de Casita ${casita}` : ""}, ${modo}, guardada a las ${hora}`}
                 >
-                  <span className={styles.plaque}>
-                    {casita ? <strong className={styles.number}>{casita}</strong> : <ClipboardPen size={20} aria-hidden="true" />}
-                  </span>
+                  <Casita numero={casita} />
                   <span className={styles.content}>
-                    <span className={styles.top}>
-                      <span className={styles.laterChip}>Sin terminar</span>
-                    </span>
-                    <span className={styles.name}>{modo} · {hora}</span>
+                    <span className={styles.top}>{modo}</span>
+                    <span className={styles.name}>Guardada · {hora}</span>
                   </span>
                   <span className={styles.meta}>
                     <span className={styles.continue}>Continuar</span>
@@ -596,39 +703,15 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
               </div>
               {busqueda.total > 0 && !busqueda.ajustando && (
                 <div className={styles.dayHeading}>
-                  <h3>{etiquetaConteoBusqueda(busqueda.tipo, busqueda.total)}</h3>
+                  <h2>{etiquetaConteoBusqueda(busqueda.tipo, busqueda.total)}</h2>
                   {busqueda.revisiones.length < busqueda.total && (
-                    <span>{busqueda.revisiones.length} de {busqueda.total}</span>
+                    <span className={styles.total}>{busqueda.revisiones.length} de {busqueda.total}</span>
                   )}
                 </div>
               )}
               {busqueda.revisiones.length > 0 && (
                 <div className={styles.list}>
-                  {busqueda.revisiones.map((row, index) => (
-                    <button
-                      key={revisionKey(row, index)}
-                      className={styles.row}
-                      data-tone={statusAppearance(row.caja_fuerte).tone}
-                      type="button"
-                      onClick={() => archive.openRevision(row)}
-                      aria-label={`Ver revisión de Casita ${row.casita}, ${row.quien_revisa}, ${dayLabel(revisionDay(row.created_at), archive.today)} ${shortTime(row.created_at)}${tieneNota(row) ? ", con nota" : ""}`}
-                    >
-                      <span className={styles.plaque}>
-                        <strong className={styles.number}>{row.casita}</strong>
-                      </span>
-                      <span className={styles.content}>
-                        <span className={styles.top}>
-                          <StatusBadge value={row.caja_fuerte} />
-                          {tieneNota(row) && <NotaChip />}
-                        </span>
-                        <span className={styles.name}>{row.quien_revisa}</span>
-                      </span>
-                      <span className={styles.meta}>
-                        <span className={styles.time}>{dayLabel(revisionDay(row.created_at), archive.today)} · {shortTime(row.created_at)}</span>
-                        <ChevronRight size={16} aria-hidden="true" />
-                      </span>
-                    </button>
-                  ))}
+                  {busqueda.revisiones.map(renderRevision)}
                 </div>
               )}
               <div ref={busquedaSentinelRef} className="list-sentinel">
@@ -658,7 +741,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
               <div key={item} className={styles.row}>
                 <div className={`${styles.plaque} skeleton`} />
                 <div className={styles.content}>
-                  <div className="skeleton" style={{ width: "36%", height: 22, borderRadius: 999 }} />
+                  <div className="skeleton" style={{ width: "42%", height: 18, borderRadius: 7 }} />
                   <div className="skeleton" style={{ width: "58%", height: 14, borderRadius: 7 }} />
                 </div>
                 <div className="skeleton" style={{ width: 42, height: 13, borderRadius: 6 }} />
@@ -666,75 +749,30 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
             ))}
           </div>
         ) : (
-          Array.from(groups, ([day, dayRows]) => (
-            <section key={day} aria-label={dayLabel(day, archive.today)}>
-              <div className={styles.dayHeading}>
-                <h3>{dayLabel(day, archive.today)}</h3>
-                <span>{dayRows.length}</span>
-              </div>
-              <div className={styles.list}>
-                {dayRows.map((row, index) => {
-                  const pendiente = pendingById.get(row.id);
-                  const marcada = row.pendiente && !pendiente;
-                  const marcadaPor = row.marcada_por ?? row.quien_revisa;
-                  const conNota = tieneNota(row) ? ", con nota" : "";
-                  return (
+          Array.from(groups, ([day, dayRows]) => {
+            const label = dayLabel(day, archive.today);
+            const collapsed = collapsedDays.has(day);
+            return (
+              <section key={day} aria-label={label}>
+                <h2 className={styles.dayHeading}>
                   <button
-                    key={revisionKey(row, index)}
-                    className={styles.row}
-                    data-tone={row.pendiente ? "pendiente" : statusAppearance(row.caja_fuerte).tone}
-                    data-revision-card={row.id || undefined}
-                    data-pending={pendiente?.status}
                     type="button"
-                    aria-disabled={pendiente?.status === "saving" || undefined}
-                    onClick={() => {
-                      if (marcada) setPorCompletar(row);
-                      else if (!pendiente) archive.openRevision(row);
-                      else if (pendiente.status !== "saving") setPendienteId(row.id);
-                    }}
-                    aria-label={pendiente
-                      ? `Casita ${row.casita}, ${row.quien_revisa}, ${PENDING_LABEL[pendiente.status]}${conNota}`
-                      : marcada
-                        ? `Casita ${row.casita} por completar, marcada por ${marcadaPor} a las ${shortTime(row.created_at)}. Completar${conNota}`
-                      : `Ver revisión de Casita ${row.casita}, ${row.quien_revisa}, ${dayLabel(revisionDay(row.created_at), archive.today)} ${shortTime(row.created_at)}, ${statusAppearance(row.caja_fuerte).label}${conNota}`}
+                    aria-expanded={!collapsed}
+                    aria-controls={`revisiones-${day}`}
+                    onClick={(event) => toggleDay(day, event.currentTarget)}
                   >
-                    <span className={styles.plaque}>
-                      <strong className={styles.number}>{row.casita}</strong>
-                    </span>
-                    <span className={styles.content}>
-                      <span className={styles.top}>
-                        {row.pendiente
-                          ? <span className={styles.laterChip}>Por completar</span>
-                          : <StatusBadge value={row.caja_fuerte} />}
-                        {tieneNota(row) && <NotaChip />}
-                      </span>
-                      <span className={styles.name}>
-                        {row.pendiente
-                          ? `Marcada por ${marcadaPor}`
-                          : row.marcada_por && row.marcada_por !== row.quien_revisa
-                            ? `${row.quien_revisa} · marcó ${row.marcada_por}`
-                            : row.quien_revisa}
-                      </span>
-                    </span>
-                    {pendiente ? (
-                      <span className={styles.pending} data-status={pendiente.status}>
-                        {pendiente.status === "saving" ? <LoaderCircle size={15} className="revision-spinner" aria-hidden="true" />
-                          : pendiente.status === "waiting" ? <CloudOff size={15} aria-hidden="true" />
-                            : <CircleAlert size={15} aria-hidden="true" />}
-                        {PENDING_LABEL[pendiente.status]}
-                      </span>
-                    ) : (
-                      <span className={styles.meta}>
-                        <span className={styles.time}>{shortTime(row.created_at)}</span>
-                        <ChevronRight size={16} aria-hidden="true" />
-                      </span>
-                    )}
+                    {label}
+                    {(label === "Hoy" || label === "Ayer") && <span className={styles.dayDate}>{fechaCorta(day, archive.today)}</span>}
+                    <span className={styles.dayCount}>{dayRows.length} {dayRows.length === 1 ? "revisión" : "revisiones"}</span>
+                    <ChevronDown size={17} aria-hidden="true" />
                   </button>
-                  );
-                })}
-              </div>
-            </section>
-          ))
+                </h2>
+                <div className={styles.list} id={`revisiones-${day}`} hidden={collapsed}>
+                  {dayRows.map(renderRevision)}
+                </div>
+              </section>
+            );
+          })
         )}
       </div>
       {!archive.loading && archive.rows.length === 0 ? (
@@ -749,13 +787,20 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
           <h3>
             {archive.searchInput || archive.filterCount
               ? archive.date ? `Sin resultados el ${fechaTexto(archive.date)}` : "Sin resultados"
-              : "Aún no hay revisiones"}
+              : archive.online ? "Aún no hay revisiones" : "Sin revisiones guardadas"}
           </h3>
+          <p>
+            {archive.searchInput || archive.filterCount
+              ? "Prueba con otra casita, otro nombre o una fecha diferente."
+              : archive.online
+                ? "Toca el botón + para crear la primera revisión."
+                : "Cuando recuperes la conexión podrás consultar el historial."}
+          </p>
           {archive.searchInput || archive.filterCount > 0 ? (
             <button
               className="secondary-button"
               type="button"
-              onClick={archive.resetFilters}
+              onClick={() => { prepararFiltro(); archive.resetFilters(); }}
             >
               Limpiar filtros
             </button>
@@ -768,41 +813,41 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
       </>)}
 
       <BottomSheet
+        swipeToClose
         open={Boolean(porCompletar)}
         onClose={() => setPorCompletar(null)}
         title={porCompletar ? `Casita ${porCompletar.casita}` : "Completar revisión"}
       >
         {porCompletar && (
-          <>
-            <p className="sheet-description">
-              {porCompletar.marcada_por ?? porCompletar.quien_revisa} la marcó para completar después
-              {" "}{revisionDay(porCompletar.created_at) === archive.today ? "hoy" : dayLabel(revisionDay(porCompletar.created_at), archive.today) === "Ayer" ? "ayer" : `el ${dayLabel(revisionDay(porCompletar.created_at), archive.today)}`}
-              {" "}a las {shortTime(porCompletar.created_at)}. ¿Cómo quieres completarla?
-            </p>
-            <div className={styles.completeOptions}>
-              {([
-                { mode: "manual", label: "Ingreso manual", icon: <ClipboardPen size={20} aria-hidden="true" /> },
-                { mode: "reconocimiento", label: "Por reconocimiento", icon: <ScanSearch size={20} aria-hidden="true" /> },
-              ] as const).map((option) => (
-                <button
-                  key={option.mode}
-                  type="button"
-                  onClick={() => {
-                    const row = porCompletar;
-                    setPorCompletar(null);
-                    onCompletarPendiente(row, option.mode);
-                  }}
-                >
-                  <span>{option.label}</span>
-                  {option.icon}
-                </button>
-              ))}
-            </div>
-          </>
+          <p className="sheet-description">
+            {porCompletar.marcada_por ?? porCompletar.quien_revisa} la marcó para completar después
+            {" "}{revisionDay(porCompletar.created_at) === archive.today ? "hoy" : dayLabel(revisionDay(porCompletar.created_at), archive.today) === "Ayer" ? "ayer" : `el ${dayLabel(revisionDay(porCompletar.created_at), archive.today)}`}
+            {" "}a las {shortTime(porCompletar.created_at)}. ¿Cómo quieres completarla?
+          </p>
         )}
+        <div className={styles.completeOptions}>
+          {([
+            { mode: "manual", label: "Ingreso manual", icon: ClipboardPen },
+            { mode: "reconocimiento", label: "Por reconocimiento", icon: ScanSearch },
+          ] as const).map(({ mode, label, icon: Icon }) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => {
+                setPorCompletar(null);
+                if (porCompletar) onCompletarPendiente(porCompletar, mode);
+              }}
+            >
+              <Icon size={22} aria-hidden="true" />
+              <span>{label}</span>
+              <ChevronRight size={18} aria-hidden="true" />
+            </button>
+          ))}
+        </div>
       </BottomSheet>
 
       <BottomSheet
+        swipeToClose
         open={Boolean(pendienteAbierto)}
         onClose={cerrarPendiente}
         title={pendienteAbierto ? `Casita ${pendienteAbierto.row.casita}` : "Revisión pendiente"}
@@ -857,92 +902,57 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
       </BottomSheet>
 
       <BottomSheet
+        swipeToClose
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}
         title="Filtrar revisiones"
       >
-        <h3 className="filter-section-title">Reporte</h3>
-        <div className={`filter-options ${styles.filterOptions}`}>
-          <button type="button" aria-pressed={archive.reportFilter === null}
-            className={archive.reportFilter === null ? "is-selected" : ""}
-            onClick={() => { cerrarBusquedaSiActiva(); archive.setReportFilter(null); }}>
-            <span>Todos</span>
-            <span className="option-check">{archive.reportFilter === null ? <Check size={15} /> : null}</span>
-          </button>
-          {REPORT_GROUPS.map((group) => {
-            const selected = selectedGroup?.id === group.id;
-            const optionsId = `filtro-${group.id}`;
+        <p className={styles.filterHint}>Elige un filtro para el periodo seleccionado.</p>
+        <div className={styles.filterOptions}>
+          {REPORT_GROUPS.map(({ label, icon: Icon, options }) => {
+            const selected = options.find((option) =>
+              option.id === archive.reportFilter && (option.status ?? null) === archive.status
+            );
             return (
-            <Fragment key={group.id}>
-              <button type="button" aria-pressed={selected}
-                aria-expanded={selected}
-                aria-controls={selected ? optionsId : undefined}
-                className={selected ? "is-selected" : ""}
-                onClick={() => {
-                  cerrarBusquedaSiActiva();
-                  if (!selected) archive.setReportFilter(group.options[0].id);
-                }}>
-                <span>{group.label}</span>
-                <span className="option-check">{selected ? <Check size={15} /> : null}</span>
-              </button>
-              {selected && group.id !== "caja_fuerte" && (
-                <div id={optionsId} className={styles.subOptions} role="group" aria-label={group.label}>
-                  {group.options.map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={archive.reportFilter === option.id}
-                      onClick={() => { cerrarBusquedaSiActiva(); archive.setReportFilter(option.id); }}
-                    >
-                      {option.label}
-                    </button>
+              <label key={label} data-active={selected ? "" : undefined}>
+                <Icon size={20} aria-hidden="true" />
+                <span>{label}</span>
+                {selected && <strong>{selected.label}</strong>}
+                <ChevronsUpDown size={16} aria-hidden="true" />
+                <select
+                  aria-label={label}
+                  value={selected?.status ?? selected?.id ?? ""}
+                  onChange={(event) => {
+                    const option = options.find((item) => (item.status ?? item.id) === event.target.value);
+                    prepararFiltro();
+                    archive.setReportFilter(option?.id ?? null);
+                    if (option?.status) archive.setStatus(option.status);
+                  }}
+                >
+                  <option value="">Sin filtro</option>
+                  {options.map(({ id, label, status }) => (
+                    <option key={status ?? id} value={status ?? id}>{label}</option>
                   ))}
-                </div>
-              )}
-              {selected && group.id === "caja_fuerte" && (
-                <div id={optionsId} className={styles.safeOptions} role="group" aria-label="Estado de caja fuerte">
-                  <h3 className="filter-section-title">Estado</h3>
-                  <div className={`filter-options ${styles.filterOptions}`}>
-                    {[null, ...CAJA_FUERTE_FILTERS].map((value) => (
-                      <button
-                        key={value ?? "all"}
-                        type="button"
-                        aria-pressed={archive.status === value}
-                        className={archive.status === value ? "is-selected" : ""}
-                        onClick={() => { cerrarBusquedaSiActiva(); archive.setStatus(value); }}
-                      >
-                        <span>
-                          {value === null
-                            ? "Todos"
-                            : statusAppearance(value).label}
-                        </span>
-                        <span className="option-check">
-                          {archive.status === value ? <Check size={15} /> : null}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </Fragment>
+                </select>
+              </label>
             );
           })}
         </div>
-        <div className="sheet-actions">
+        <div className={`sheet-actions ${styles.filterActions}`}>
           <button
             type="button"
             className="secondary-button"
-            disabled={!reportCount}
-            onClick={() => { cerrarBusquedaSiActiva(); archive.setReportFilter(null); }}
+            disabled={!activeLabel}
+            onClick={() => { prepararFiltro(); archive.setReportFilter(null); }}
           >
             Quitar filtro
           </button>
           <button
             type="button"
             className="primary-button"
-            onClick={() => { cerrarBusquedaSiActiva(); setFiltersOpen(false); }}
+            onClick={() => setFiltersOpen(false)}
           >
-            Ver {archive.total}
+            {archive.loading ? "Buscando…" : `Ver ${archive.total} ${archive.total === 1 ? "resultado" : "resultados"}`}
           </button>
         </div>
       </BottomSheet>
