@@ -593,6 +593,7 @@
 }
 
 .row[data-tone="sage"] { --card-tint: var(--sage-bg); --card-ink: var(--sage-text); }
+.row[data-tone="olive"] { --card-tint: var(--olive-bg); --card-ink: var(--olive-text); }
 .row[data-tone="rose"] { --card-tint: var(--rose-bg); --card-ink: var(--rose-text); }
 .row[data-tone="blue"] { --card-tint: var(--blue-bg); --card-ink: var(--blue-text); }
 .row[data-tone="amber"] { --card-tint: var(--amber-bg); --card-ink: var(--amber-text); }

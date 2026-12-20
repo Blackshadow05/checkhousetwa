@@ -86,5 +86,7 @@ export function useLoginLogs(visible: boolean, ownerId: number) {
     return () => clearTimeout(timer);
   }, [visible, online, load]);
 
-  return { snapshot, loading, loadingMore, error, notice, cached, online, refresh: load, loadMore: () => load(true) };
+  const loadMore = useCallback(() => load(true), [load]);
+
+  return { snapshot, loading, loadingMore, error, notice, cached, online, refresh: load, loadMore };
 }

@@ -60,6 +60,10 @@ export function isUpsellStatus(value: string) {
   return normalizeText(value) === "upsell";
 }
 
+function isBackToBackStatus(value: string) {
+  return normalizeText(value) === "back to back";
+}
+
 export function statusAppearance(value: string) {
   const normalized = normalizeText(value);
   if (normalized === "check in" || normalized === "check inn")
@@ -68,8 +72,8 @@ export function statusAppearance(value: string) {
   if (isUpsellStatus(value)) return { tone: "blue", label: "Upsell" };
   if (normalized === "guardar upsell")
     return { tone: "plum", label: "Guardar Upsell" };
-    if (normalized === "back to back")
-      return { tone: "amber", label: "Back to Back" };
+  if (normalized === "back to back")
+    return { tone: "olive", label: "Back to Back" };
   if (normalized === "room move") return { tone: "amber", label: "Room Move" };
   if (normalized === "si" || normalized === "sí")
     return { tone: "amber", label: "Sí" };
@@ -84,7 +88,6 @@ export const HOY_BOARD_GROUPS = [
   { id: "check_in", label: "Check in", tone: "sage" },
   { id: "pendiente_guardar", label: "Pendiente de Guardar", tone: "amber" },
   { id: "upsell", label: "Upsell", tone: "blue" },
-  { id: "back_to_back", label: "Back to back", tone: "amber" },
   { id: "room_move", label: "Room Move", tone: "plum" },
   { id: "check_out", label: "Check out", tone: "rose" },
 ] as const;
@@ -93,9 +96,13 @@ export type HoyBoardGroupId = (typeof HOY_BOARD_GROUPS)[number]["id"];
 
 export function hoyBoardGroup(value: string): HoyBoardGroupId | null {
   const normalized = normalizeText(value);
-  if (normalized === "check in" || normalized === "check inn") return "check_in";
+  if (
+    normalized === "check in" ||
+    normalized === "check inn" ||
+    normalized === "back to back"
+  )
+    return "check_in";
   if (isUpsellStatus(value)) return "upsell";
-  if (normalized === "back to back") return "back_to_back";
   if (normalized === "room move") return "room_move";
   if (normalized === "check out") return "check_out";
   return null;
@@ -376,7 +383,7 @@ export function groupHoyCasitas(
   const marcarMontaje = (
     dest: HoyBoardChip[],
     row: InicioRevisionRow,
-    tone: "sage" | "blue",
+    tone: "sage" | "olive" | "blue",
   ) => {
     const number = casitaNumber(row.casita);
     dest.push({ row, casita: number, tone });
@@ -384,7 +391,7 @@ export function groupHoyCasitas(
   };
 
   // Montaje por llegada_fecha del memo, no por el día de la revisión.
-  // Check in: sage. Upsell: blue. Revisión de ayer con llegada hoy → Check in de hoy.
+  // Check in: sage. Back to Back: olive (#eef0b1). Upsell: blue.
   const saleHoy = (number: string) =>
     Boolean(salidasHoy?.has(number) || checkOutHoy.has(number));
 
@@ -398,8 +405,9 @@ export function groupHoyCasitas(
       const row = ultimas.get(number);
       if (!row) continue;
       const estado = hoyBoardGroup(row.caja_fuerte);
-      if (estado === "check_in") marcarMontaje(dest, row, "sage");
-      else if (estado === "upsell") marcarMontaje(dest, row, "blue");
+      if (estado === "check_in") {
+        marcarMontaje(dest, row, isBackToBackStatus(row.caja_fuerte) ? "olive" : "sage");
+      } else if (estado === "upsell") marcarMontaje(dest, row, "blue");
     }
   };
 
@@ -456,7 +464,7 @@ export function groupHoyCasitas(
   } else {
     for (const row of latestToday.values()) {
       if (hoyBoardGroup(row.caja_fuerte) !== "check_in") continue;
-      marcarMontaje(montajesHoy, row, "sage");
+      marcarMontaje(montajesHoy, row, isBackToBackStatus(row.caja_fuerte) ? "olive" : "sage");
     }
     for (const row of latestUpsellsByCasita(upsells).values()) {
       const number = casitaNumber(row.casita);
@@ -475,10 +483,9 @@ export function groupHoyCasitas(
       }),
       tone,
     );
-  const back = porHoy("back_to_back", "amber");
   const room = porHoy("room_move", "plum");
   const checkout = porHoy("check_out", "rose");
-  for (const chip of [...back, ...room, ...checkout]) ocupadas.add(chip.casita);
+  for (const chip of [...room, ...checkout]) ocupadas.add(chip.casita);
 
   // En ocupación: In house con Check in/Upsell de esta estadía (montaje aunque sea varios días antes).
   // Un Check out entre ese montaje y la llegada pertenece a la estadía anterior.
@@ -497,7 +504,12 @@ export function groupHoyCasitas(
       );
       if (!row) continue;
       const estado = hoyBoardGroup(row.caja_fuerte);
-      const tone = estado === "upsell" ? "blue" : "sage";
+      const tone =
+        estado === "upsell"
+          ? "blue"
+          : isBackToBackStatus(row.caja_fuerte)
+            ? "olive"
+            : "sage";
       sueltas.push({ row, casita: number, tone });
       ocupadas.add(number);
     }
@@ -562,7 +574,6 @@ export function groupHoyCasitas(
       rows: chips(upsellVigentes, "blue"),
     });
   }
-  if (back.length) groups.push({ id: "back_to_back", label: "Back to back", tone: "amber", rows: back });
   if (room.length) groups.push({ id: "room_move", label: "Room Move", tone: "plum", rows: room });
   if (checkout.length) groups.push({ id: "check_out", label: "Check out", tone: "rose", rows: checkout });
   return groups;

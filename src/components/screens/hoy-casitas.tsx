@@ -21,7 +21,6 @@ const GROUP_ICONS: Record<string, typeof House> = {
   ocupacion: House,
   pendiente_guardar: Clock3,
   upsell: Star,
-  back_to_back: ArrowLeftRight,
   room_move: ArrowLeftRight,
   check_out: LogOut,
 };
@@ -47,12 +46,15 @@ function ChipsGrupo({
     <div className={styles.chips} id={`hoy-chips-${group.id}`} data-hoy-chips={group.id}>
       {rows.map((chip) => {
         const upsell = chip.tone === "blue" && group.id !== "upsell";
+        const backToBack = chip.tone === "olive" && group.id !== "pendiente_guardar";
         const salida = chip.tone === "rose" && group.id === "pendiente_guardar";
         const estado = upsell
           ? `${titulo}, Upsell`
-          : salida
-            ? `${titulo}, salida de hoy`
-            : titulo;
+          : backToBack
+            ? `${titulo}, Back to Back`
+            : salida
+              ? `${titulo}, salida de hoy`
+              : titulo;
         return (
           <button
             key={chip.row?.id || chip.casita}

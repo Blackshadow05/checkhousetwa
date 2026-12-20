@@ -80,7 +80,7 @@ export async function listRevisionesDesde(
     .limit(limit);
 }
 
-// Check in / Check out / Upsell de los últimos días: "En ocupación" busca el
+// Check in / Back to Back / Check out / Upsell de los últimos días: "En ocupación" busca el
 // montaje de la estadía en curso aunque haya más de 100 revisiones posteriores.
 export async function listRevisionesDeEstadia(
   client: Client,
@@ -89,7 +89,7 @@ export async function listRevisionesDeEstadia(
 ) {
   return revisionesCasitas(client)
     .select(INICIO_REVISION_COLUMNS)
-    .or("caja_fuerte.ilike.check in%,caja_fuerte.ilike.check out%,caja_fuerte.ilike.upsell%")
+    .or("caja_fuerte.ilike.check in%,caja_fuerte.ilike.back to back%,caja_fuerte.ilike.check out%,caja_fuerte.ilike.upsell%")
     .gte("created_at", `${fromDay} 00:00:00`)
     .order("created_at", { ascending: false, nullsFirst: false })
     .order("id", { ascending: false })

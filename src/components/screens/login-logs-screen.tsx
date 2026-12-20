@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { ArrowLeft, ArrowRight, Clock3, Globe2, KeyRound, LogIn, RefreshCw, ShieldCheck } from "lucide-react";
 import { GoogleIcon } from "@/components/ui/google-icon";
 import { useLoginLogs } from "@/hooks/use-login-logs";
@@ -18,6 +18,26 @@ export function LoginLogsFeature({ onOpen }: { onOpen: () => void }) {
 
 export function LoginLogsScreen({ visible, ownerId, onBack }: { visible: boolean; ownerId: number; onBack: () => void }) {
   const { snapshot, loading, loadingMore, error, notice, cached, online, refresh, loadMore } = useLoginLogs(visible, ownerId);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const hasMore = Boolean(snapshot?.nextCursor);
+  const canAutoLoadMore = visible && hasMore && online && !error && !loading && !loadingMore;
+
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node || !canAutoLoadMore) return;
+    const root = node.closest(".app-screen");
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) void loadMore();
+      },
+      {
+        root: root instanceof Element ? root : null,
+        rootMargin: "280px",
+      },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [canAutoLoadMore, loadMore, snapshot?.rows.length]);
   const groups = useMemo(() => {
     const days = new Map<string, { label: string; rows: LoginLog[] }>();
     for (const row of snapshot?.rows || []) {
@@ -60,6 +80,18 @@ export function LoginLogsScreen({ visible, ownerId, onBack }: { visible: boolean
         </div>
       </li>)}</ul>
     </section>)}
-    {snapshot?.nextCursor && <button type="button" className={styles.more} disabled={loading || loadingMore || !online} onClick={() => void loadMore()}>{loadingMore ? "Cargando…" : "Ver anteriores"}</button>}
+    {snapshot && snapshot.rows.length > 0 && (hasMore || loadingMore) && (
+      <div ref={sentinelRef} className="list-sentinel">
+        {loadingMore ? (
+          <span role="status">Cargando más…</span>
+        ) : !online ? (
+          <span role="status">Conéctate para cargar anteriores</span>
+        ) : error ? (
+          <button type="button" className={styles.more} disabled={loading || loadingMore} onClick={() => void loadMore()}>
+            Cargar anteriores
+          </button>
+        ) : null}
+      </div>
+    )}
   </section>;
 }

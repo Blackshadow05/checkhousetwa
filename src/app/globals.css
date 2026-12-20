@@ -324,6 +324,8 @@
   --hero-muted: #c3d4bf;
   --sage-bg: #eaf2e8;
   --sage-text: #3f6846;
+  --olive-bg: #eef0b1;
+  --olive-text: #53581d;
   --blue-bg: #edf2f8;
   --blue-text: #4b6589;
   --amber-bg: #faf1df;
@@ -919,6 +921,10 @@ svg {
 .tone-sage {
   background: var(--sage-bg);
   color: var(--sage-text);
+}
+.tone-olive {
+  background: var(--olive-bg);
+  color: var(--olive-text);
 }
 .tone-blue {
   background: var(--blue-bg);
@@ -2902,6 +2908,8 @@ button.detail-tile:active {
   --ring: #a1c294;
   --sage-bg: #2e4030;
   --sage-text: #b5d6ac;
+  --olive-bg: #3f4126;
+  --olive-text: #eef0b1;
   --blue-bg: #293646;
   --blue-text: #b4c7e3;
   --amber-bg: #433c2a;

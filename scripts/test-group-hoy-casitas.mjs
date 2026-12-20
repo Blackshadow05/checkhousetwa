@@ -1467,6 +1467,74 @@ const tests = [
       assert.equal(seccion(groups, "ocupacion", "pendiente_guardar"), null);
     },
   },
+  {
+    name: "Back to Back se trata igual que Check in en Inicio (hoy, mañana, ocupación, sin memo y pendiente)",
+    run() {
+      const btbHoy = revision({ id: "btb-hoy", casita: "20", caja_fuerte: "Back to Back", created_at: `${AYER} 16:17` });
+      const btbManana = revision({ id: "btb-man", casita: "25", caja_fuerte: "Back to Back", created_at: `${HOY} 10:00` });
+      const btbCasa = revision({ id: "btb-casa", casita: "22", caja_fuerte: "Back to Back", created_at: "2026-11-01 09:31" });
+      const siDespues = revision({ id: "si-22", casita: "22", caja_fuerte: "Si", created_at: `${HOY} 08:00` });
+      const btbSale = revision({ id: "btb-sale", casita: "43", caja_fuerte: "Back to Back", created_at: `${AYER} 10:56` });
+      const btbUpsell = revision({ id: "btb-up", casita: "12", caja_fuerte: "Back to Back", created_at: `${HOY} 08:00` });
+      const upsellMisma = revision({ id: "up-12", casita: "12", caja_fuerte: "Upsell", created_at: `${HOY} 11:00` });
+      const memo = [
+        memoFila({ casita: "20", tipo: "Today's Arrivals", fecha_memo: HOY, llegada_fecha: HOY, salida_fecha: "2026-11-10" }),
+        memoFila({ casita: "20", tipo: "In house Guests", fecha_memo: HOY, llegada_fecha: HOY, salida_fecha: "2026-11-10" }),
+        memoFila({ casita: "25", tipo: "Today's Arrivals", fecha_memo: MANANA, llegada_fecha: MANANA, salida_fecha: "2026-11-10" }),
+        memoFila({ casita: "22", tipo: "In house Guests", fecha_memo: HOY, llegada_fecha: "2026-11-02", salida_fecha: MANANA }),
+        memoFila({ casita: "43", tipo: "Today´s Departure", fecha_memo: HOY, llegada_fecha: AYER, salida_fecha: HOY }),
+        memoFila({ casita: "12", tipo: "Today's Arrivals", fecha_memo: HOY, llegada_fecha: HOY, salida_fecha: "2026-11-10" }),
+      ];
+
+      const groups = groupHoyCasitasConMemoReal(
+        [btbHoy, btbManana, siDespues, btbCasa, btbSale, btbUpsell],
+        HOY,
+        [upsellMisma],
+        memo,
+      );
+      assert.equal(grupo(groups, "back_to_back"), null);
+      assert.deepEqual(chips(groups, "check_in_hoy"), [
+        { casita: "12", tone: "blue" },
+        { casita: "20", tone: "olive" },
+      ]);
+      assert.deepEqual(chips(groups, "check_in_manana"), [{ casita: "25", tone: "olive" }]);
+      assert.deepEqual(chips(groups, "ocupacion"), [
+        { casita: "12", tone: "blue" },
+        { casita: "20", tone: "olive" },
+        { casita: "22", tone: "olive" },
+      ]);
+      assert.deepEqual(chipsSeccion(groups, "ocupacion", "pendiente_guardar"), [
+        { casita: "43", tone: "rose" },
+      ]);
+      assert.equal(contarCasitasHoy(groups), 5);
+
+      const sinMemo = groupHoyCasitasReal([btbManana], HOY, []);
+      assert.equal(grupo(sinMemo, "back_to_back"), null);
+      assert.deepEqual(chips(sinMemo, "check_in_hoy"), [{ casita: "25", tone: "olive" }]);
+      assert.deepEqual(chips(sinMemo, "ocupacion"), [{ casita: "25", tone: "olive" }]);
+
+      const sinInHouse = agrupar({
+        rows: [btbHoy],
+        llegadas: new Set(["99"]),
+        llegadasHoy: new Set(["99"]),
+      });
+      assert.equal(grupo(sinInHouse, "back_to_back"), null);
+      assert.deepEqual(chipsSeccion(sinInHouse, "ocupacion", "pendiente_guardar"), [
+        { casita: "20", tone: "amber" },
+      ]);
+
+      const recientes = Array.from({ length: INICIO_LIST_LIMIT + 5 }, (_, index) =>
+        revision({
+          id: `btb-top-${index}`,
+          casita: String(60 + (index % 20)),
+          caja_fuerte: "Si",
+          created_at: `${HOY} ${String(10 + Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}`,
+        }),
+      );
+      const kept = keepInicioRevisiones([siDespues, btbCasa, ...recientes], HOY);
+      assert.equal(kept.some((row) => row.id === "btb-casa"), true);
+    },
+  },
 ];
 
 let failed = 0;

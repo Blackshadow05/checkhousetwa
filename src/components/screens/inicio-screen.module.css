@@ -431,6 +431,7 @@
 }
 
 .screen [data-tone="sage"]  { --tint: var(--sage-bg); --tone: var(--sage-text); }
+.screen [data-tone="olive"] { --tint: var(--olive-bg); --tone: var(--olive-text); }
 .screen [data-tone="teal"]  { --tint: var(--teal-bg); --tone: var(--teal-text); }
 .screen [data-tone="blue"]  { --tint: var(--blue-bg); --tone: var(--blue-text); }
 .screen [data-tone="amber"] { --tint: var(--amber-bg); --tone: var(--amber-text); }
