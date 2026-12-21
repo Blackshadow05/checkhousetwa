@@ -185,6 +185,7 @@ function AppShellFrame({
     });
     return () => cancelAnimationFrame(frame);
   }, [formVisible, navigation.screen]);
+  const detailOpen = selectedRevision !== null;
   const screens = {
     otros: (
       <OtrosScreen
@@ -213,6 +214,7 @@ function AppShellFrame({
       <InicioScreen nombre={account.nombre} menus={menusInicio} menusError={menusError} />
     ),
     revisiones: <RevisionesScreen
+      active={navigation.screen === "revisiones" && !formVisible && !detailOpen}
       onContinuarGuardada={(draft) => {
         void takeSavedRevisionDraft(draft.id);
         restoreRevisionDraft(draft);
@@ -232,7 +234,6 @@ function AppShellFrame({
     />,
     sync: <SyncScreen />,
   };
-  const detailOpen = selectedRevision !== null;
 
   return (
     <div className={`app-shell${formVisible ? " is-creating-revision" : ""}`}>

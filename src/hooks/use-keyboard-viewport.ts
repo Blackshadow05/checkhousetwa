@@ -89,7 +89,7 @@ export function useKeyboardViewport() {
 
         const focusChanged = focused !== lastFocused;
         lastFocused = focused;
-        if (revealRequested || insetChanged || focusChanged) {
+        if ((revealRequested || insetChanged || focusChanged) && !focused.closest("[data-search-mode='true']")) {
           const container = focused.closest<HTMLElement>(SCROLL_CONTAINER_SELECTOR);
           if (container) revealFocused(focused, container);
         }

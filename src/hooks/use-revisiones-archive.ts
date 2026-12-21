@@ -348,6 +348,14 @@ export function useRevisionesArchive() {
     void fetchPage(offset, "append");
   }, [fetchPage, filtersActive, hasMore, loading, online]);
 
+  const updateSearchInput = useCallback((value: string) => {
+    setSearchInput(value);
+    const trimmed = value.trim();
+    if (!trimmed || !navigator.onLine) {
+      setSearch(trimmed);
+    }
+  }, []);
+
   const resetFilters = useCallback(() => {
     setSearchInput("");
     setSearch("");
@@ -358,8 +366,9 @@ export function useRevisionesArchive() {
   }, []);
 
   return {
+    search,
     searchInput,
-    setSearchInput,
+    setSearchInput: updateSearchInput,
     period,
     setPeriod,
     status,

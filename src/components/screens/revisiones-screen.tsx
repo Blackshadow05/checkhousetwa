@@ -37,6 +37,7 @@ import { useCursorAlFinal } from "@/hooks/use-cursor-al-final";
 import { CAJA_FUERTE_FILTERS, REPORT_FILTERS, type ReportFilter } from "@/lib/revisiones-archive";
 import { chipsDeFiltros } from "@/lib/busqueda-filtros";
 import { fechaCorta, fechaTexto } from "@/lib/fechas";
+import { preserveKeyboardFocus } from "@/lib/keyboard-focus";
 import {
   dayLabel,
   hasRevisionValue,
@@ -49,6 +50,11 @@ import type { RevisionDraft, RevisionMode } from "@/lib/revision-form";
 import type { PendingRevision } from "@/lib/revision-outbox";
 import type { InicioRevisionRow } from "@/types/database";
 import styles from "./revisiones-screen.module.css";
+
+/** Keyboard heights below this are toolbars or browser chrome, not a keyboard. */
+const TECLADO_MIN_PX = 110;
+/** Tallest window height seen, to tell when the keyboard closes on Android. */
+let alturaCompletaVentana = 0;
 
 // Encabezado de la lista de la búsqueda inteligente según qué representan sus revisiones.
 function etiquetaConteoBusqueda(tipo: "lista" | "cobertura" | "conteo", total: number) {
@@ -114,11 +120,12 @@ const PENDING_LABEL: Record<PendingRevision["status"], string> = {
   error: "No se guardó",
 };
 
-function FilaRevision({ row, today, mostrarDia, pendiente, onOpen }: {
+function FilaRevision({ row, today, mostrarDia, pendiente, preserveKeyboard, onOpen }: {
   row: InicioRevisionRow;
   today: string;
   mostrarDia?: boolean;
   pendiente?: PendingRevision;
+  preserveKeyboard?: boolean;
   onOpen: () => void;
 }) {
   const estado = statusAppearance(row.caja_fuerte);
@@ -139,6 +146,7 @@ function FilaRevision({ row, today, mostrarDia, pendiente, onOpen }: {
       className={styles.row}
       data-tone={row.pendiente ? "pendiente" : estado.tone}
       data-revision-card={row.id || undefined}
+      data-preserve-keyboard={preserveKeyboard ? "" : undefined}
       aria-disabled={pendiente?.status === "saving" || undefined}
       onClick={onOpen}
       aria-label={`${accion} ${row.casita}, ${nombre}, ${dayLabel(dia, today)} ${hora}, ${titulo}${nota ? ", con nota" : ""}${pendiente ? ", " + PENDING_LABEL[pendiente.status] : ""}`}
@@ -180,7 +188,8 @@ function FilaRevision({ row, today, mostrarDia, pendiente, onOpen }: {
   );
 }
 
-export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onContinuarGuardada }: {
+export function RevisionesScreen({ active = true, onEditarPendiente, onCompletarPendiente, onContinuarGuardada }: {
+  active?: boolean;
   onEditarPendiente: (draft: RevisionDraft) => void;
   onContinuarGuardada: (draft: RevisionDraft) => void;
   onCompletarPendiente: (row: InicioRevisionRow, mode: RevisionMode) => void;
@@ -205,13 +214,24 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
   };
   const sentinelRef = useRef<HTMLDivElement>(null);
   const busquedaSentinelRef = useRef<HTMLDivElement>(null);
+  const screenRef = useRef<HTMLElement>(null);
   const searchBarRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const resultsAreaRef = useRef<HTMLDivElement>(null);
   const searchStickySentinelRef = useRef<HTMLDivElement>(null);
   const [searchStuck, setSearchStuck] = useState(false);
   const [searchAway, setSearchAway] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
+  // On touch screens the focused field opens full-screen search:
+  // the header, filters and chrome hide, the field docks above the keyboard and
+  // only the search results fill the space above it (newest closest to the thumb).
+  const [searchMode, setSearchMode] = useState(false);
+  const searchActive = searchMode && active;
+  const busquedaLimpia = archive.searchInput.trim();
+  const hayBusqueda = busquedaLimpia.length > 0;
+  const cargandoBusqueda = archive.loading || (hayBusqueda && !archive.search);
   // Con foco o con una búsqueda abierta la barra no se esconde; arriba del todo (sin pegar) tampoco.
-  const searchHidden = searchAway && searchStuck && !searchFocused && !busqueda;
+  const searchHidden = !searchActive && searchAway && searchStuck && !searchFocused && !busqueda;
   const busquedaConMas = busqueda?.estado === "lista" && busqueda.revisiones.length < busqueda.total && !busqueda.errorMas;
   const chipsBusqueda = busqueda?.estado === "lista" ? chipsDeFiltros(busqueda.filtros) : [];
   const { cargarMas } = inteligente;
@@ -223,6 +243,12 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
     : PERIODS.findIndex((item) => item.id === archive.period);
   const activeReport = REPORT_FILTERS.find((item) => item.id === archive.reportFilter);
   const activeLabel = archive.status ? `Caja fuerte · ${statusAppearance(archive.status).label}` : activeReport?.label;
+  const periodoActivoLabel = archive.date
+    ? fechaCorta(archive.date, archive.today)
+    : archive.period !== "all"
+      ? PERIODS.find((item) => item.id === archive.period)?.label
+      : undefined;
+  const contextoBusqueda = ["Revisiones", periodoActivoLabel, activeLabel].filter(Boolean).join(" · ");
 
   const [listTransition, setListTransition] = useState<{
     index: number;
@@ -248,14 +274,18 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
     const root = bar?.closest<HTMLElement>(".app-screen");
     const section = bar?.parentElement;
     if (!bar || !root || !section) return;
-    const line = Math.min(bar.getBoundingClientRect().bottom, root.getBoundingClientRect().top + bar.offsetHeight) + 1;
     const headings = Array.from(section.querySelectorAll<HTMLElement>(`.${styles.dayHeading}`));
+    if (searchActive) {
+      headings.forEach((heading) => heading.removeAttribute("data-stuck"));
+      return;
+    }
+    const line = Math.min(bar.getBoundingClientRect().bottom, root.getBoundingClientRect().top + bar.offsetHeight) + 1;
     const stuck = headings.map((heading) => {
       const rect = heading.getBoundingClientRect();
       return rect.top <= line && rect.bottom > line;
     });
     headings.forEach((heading, index) => heading.toggleAttribute("data-stuck", stuck[index]));
-  }, []);
+  }, [searchActive]);
 
   // La lista cambia sin scroll (filtros, búsqueda, más filas) y la barra se esconde o aparece: se recalcula ya
   // aplicado el DOM; al terminar la transición de la barra (onTransitionEnd) se recalcula con la posición final.
@@ -268,6 +298,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
     const root = bar?.closest<HTMLElement>(".app-screen");
     if (!bar || !root) return;
     const observer = new ResizeObserver(() => {
+      if (bar.closest("[data-search-mode='true']")) return;
       root.style.setProperty("--search-bar-height", `${bar.offsetHeight}px`);
       marcarEncabezados();
     });
@@ -277,6 +308,59 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
       root.style.removeProperty("--search-bar-height");
     };
   }, [marcarEncabezados]);
+
+  useEffect(() => {
+    const screen = screenRef.current;
+    if (!searchActive || !screen) return;
+    const viewport = window.visualViewport;
+    const root = document.documentElement;
+    // The app header, FABs and bottom navigation are useless while searching, and on
+    // iOS the page scroll that opens the keyboard can paint them over the results.
+    root.dataset.revisionesSearch = "";
+    let frame = 0;
+    let keyboardSeen = false;
+    const dock = searchBarRef.current;
+    const update = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        alturaCompletaVentana = Math.max(alturaCompletaVentana, window.innerHeight);
+        // Fixed elements are laid out against the layout viewport; the visual
+        // viewport (what is on screen above the keyboard) sits at offsetTop.
+        const top = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
+        const visible = Math.round(viewport ? viewport.height : window.innerHeight);
+        screen.style.setProperty("--rev-search-top", `${top}px`);
+        screen.style.setProperty("--rev-search-vh", `${visible}px`);
+        if (dock) screen.style.setProperty("--rev-dock-h", `${dock.offsetHeight}px`);
+        const shrink = alturaCompletaVentana - visible;
+        if (shrink >= TECLADO_MIN_PX) keyboardSeen = true;
+        // Android can hide the keyboard (back gesture) without blurring the field.
+        else if (keyboardSeen) searchInputRef.current?.blur();
+      });
+    };
+    const resetAltura = () => { alturaCompletaVentana = 0; update(); };
+    const observer = new ResizeObserver(update);
+    if (dock) observer.observe(dock);
+    update();
+    viewport?.addEventListener("resize", update);
+    viewport?.addEventListener("scroll", update);
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update);
+    window.addEventListener("orientationchange", resetAltura);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      viewport?.removeEventListener("resize", update);
+      viewport?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("orientationchange", resetAltura);
+      delete root.dataset.revisionesSearch;
+      screen.style.removeProperty("--rev-search-top");
+      screen.style.removeProperty("--rev-search-vh");
+      screen.style.removeProperty("--rev-dock-h");
+    };
+  }, [searchActive]);
 
   // Cuando el marcador previo a la barra sale por arriba, la barra está pegada: se muestra el borde y la sombra.
   useEffect(() => {
@@ -322,8 +406,12 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
     };
   }, [marcarEncabezados]);
 
-  // Una consulta nueva empieza en el primer resultado, incluso si se escribe desde la barra fija.
+  // Una consulta nueva empieza en el primer resultado, incluso si se escribe desde la barra fija o acoplada.
   const irAlInicio = () => {
+    if (searchActive) {
+      resultsAreaRef.current?.scrollTo({ top: 0, behavior: "instant" });
+      return;
+    }
     searchBarRef.current?.closest(".app-screen")?.scrollTo({ top: 0, behavior: "instant" });
   };
 
@@ -339,7 +427,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
     const group = button.closest("section");
     const root = button.closest(".app-screen");
     const bar = searchBarRef.current;
-    if (group && root && bar && group.getBoundingClientRect().top < button.getBoundingClientRect().top - 1) {
+    if (!searchActive && group && root && bar && group.getBoundingClientRect().top < button.getBoundingClientRect().top - 1) {
       root.scrollTop += group.getBoundingClientRect().top - root.getBoundingClientRect().top - bar.offsetHeight;
       setSearchAway(false);
     }
@@ -360,11 +448,20 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
         today={archive.today}
         mostrarDia={Boolean(busqueda)}
         pendiente={pendiente}
+        preserveKeyboard={searchActive}
         onOpen={() => {
           if (pendiente) {
-            if (pendiente.status !== "saving") setPendienteId(row.id);
-          } else if (row.pendiente) setPorCompletar(row);
-          else archive.openRevision(row);
+            if (pendiente.status !== "saving") {
+              searchInputRef.current?.blur();
+              setPendienteId(row.id);
+            }
+          } else if (row.pendiente) {
+            searchInputRef.current?.blur();
+            setPorCompletar(row);
+          } else {
+            archive.openRevision(row);
+            searchInputRef.current?.blur();
+          }
         }}
       />
     );
@@ -372,8 +469,8 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
 
   useEffect(() => {
     const node = sentinelRef.current;
-    if (!node || !archiveHasMore) return;
-    const root = node.closest(".app-screen");
+    if (!node || !archiveHasMore || (searchActive && !hayBusqueda)) return;
+    const root = searchActive ? resultsAreaRef.current : node.closest(".app-screen");
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) archiveLoadMore();
@@ -385,12 +482,12 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [archiveHasMore, archiveLoadMore, archive.rows.length, busqueda]);
+  }, [archiveHasMore, archiveLoadMore, archive.rows.length, busqueda, cargandoBusqueda, hayBusqueda, searchActive]);
 
   useEffect(() => {
     const node = busquedaSentinelRef.current;
     if (!node || !busquedaConMas) return;
-    const root = node.closest(".app-screen");
+    const root = searchActive ? resultsAreaRef.current : node.closest(".app-screen");
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) void cargarMas();
@@ -399,17 +496,41 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [busquedaConMas, cargarMas, busqueda]);
+  }, [busquedaConMas, cargarMas, busqueda, searchActive]);
+
+  const botonPreguntar = puedePreguntar ? (
+    <button
+      type="button"
+      className={styles.askButton}
+      data-preserve-keyboard={searchActive ? "" : undefined}
+      disabled={!archive.online}
+      onClick={() => {
+        void inteligente.preguntar(archive.searchInput);
+        searchInputRef.current?.blur();
+        searchBarRef.current?.closest(".app-screen")?.scrollTo({ top: 0, behavior: "instant" });
+      }}
+    >
+      <Sparkles size={17} aria-hidden="true" />
+      <span>{archive.online ? `Preguntar «${archive.searchInput.trim()}»` : "Preguntar requiere conexión"}</span>
+    </button>
+  ) : null;
 
   return (
-    <section className={styles.screen} aria-label="Revisiones" data-search-hidden={searchHidden || undefined}>
-      {!archive.online && (
+    <section
+      ref={screenRef}
+      className={styles.screen}
+      aria-label="Revisiones"
+      data-search-hidden={searchHidden || undefined}
+      data-search-mode={searchActive ? "true" : undefined}
+      onMouseDown={searchActive ? preserveKeyboardFocus : undefined}
+    >
+      {!searchActive && !archive.online && (
         <div className="inline-notice" role="status">
           <WifiOff size={17} />
           <span>{archive.localAvailable ? "Sin conexión · datos guardados" : "Sin conexión"}</span>
         </div>
       )}
-      {archive.error && archive.online && (
+      {!searchActive && archive.error && archive.online && (
         <div className="inline-notice notice-error" role="status">
           <span>No pudimos actualizar</span>
           <button
@@ -422,12 +543,12 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
           </button>
         </div>
       )}
-      {archive.archiveError && (
+      {!searchActive && archive.archiveError && (
         <div className="inline-notice notice-error" role="status">
           {archive.archiveError}
         </div>
       )}
-      {archive.storageError && (
+      {!searchActive && archive.storageError && (
         <div className="inline-notice" role="status">
           No se guardó copia en el dispositivo
         </div>
@@ -446,7 +567,7 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
       <div
         ref={searchBarRef}
         className={styles.searchBar}
-        data-stuck={searchStuck || undefined}
+        data-stuck={(!searchActive && searchStuck) || undefined}
         data-hidden={searchHidden || undefined}
         // Solo el campo (o un foco de teclado visible) la mantiene fija: al cerrar los filtros el foco vuelve a su
         // botón y no debe dejarla fija. Al perder el foco no se esconde hasta el próximo scroll hacia abajo: en Safari
@@ -471,26 +592,49 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
               inteligente.cerrar();
             }
             if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-            irAlInicio();
+            searchBarRef.current?.closest(".app-screen")?.scrollTo({ top: 0, behavior: "instant" });
           }}
         >
-          <div className={styles.search}>
+          <div
+            className={styles.search}
+            data-preserve-keyboard={searchActive ? "" : undefined}
+            onMouseDown={preserveKeyboardFocus}
+          >
             <label htmlFor="buscar-revision">
               <Search size={20} aria-hidden="true" />
             </label>
             <input
+              ref={searchInputRef}
               id="buscar-revision"
               type="search"
+              inputMode="search"
               name="buscar-revision"
               {...cursorAlFinal}
+              onFocus={(event) => {
+                cursorAlFinal.onFocus(event);
+                setSearchMode(window.matchMedia("(pointer: coarse)").matches);
+              }}
+              onBlur={() => {
+                cursorAlFinal.onBlur();
+                setSearchMode(false);
+              }}
+              onKeyDown={(event) => {
+                cursorAlFinal.onKeyDown();
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              }}
               value={archive.searchInput}
               onChange={(event) => {
                 prepararFiltro();
                 archive.setSearchInput(event.target.value);
               }}
-              placeholder="Buscar o preguntar"
+              placeholder={searchActive ? "Casita, quien revisa o pregunta" : "Buscar o preguntar"}
               aria-label="Buscar casita o quien revisa, o hacer una pregunta"
               autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
               enterKeyHint="search"
             />
             {archive.searchInput ? (
@@ -498,44 +642,44 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
                 type="button"
                 className={styles.searchClear}
                 aria-label="Limpiar búsqueda"
+                // Clearing must not close the keyboard or leave search mode.
+                data-preserve-keyboard
                 onClick={() => {
                   prepararFiltro();
                   archive.setSearchInput("");
+                  if (searchActive) searchInputRef.current?.focus();
                 }}
               >
                 <X size={14} />
               </button>
             ) : null}
           </div>
-          <button
-            type="button"
-            className={styles.filterButton}
-            data-active={Boolean(activeLabel) || filtersOpen || undefined}
-            aria-haspopup="dialog"
-            aria-expanded={filtersOpen}
-            onClick={() => setFiltersOpen(true)}
-            aria-label={activeLabel ? `Filtrar revisiones, filtro activo ${activeLabel}` : "Filtrar revisiones"}
-          >
-            <SlidersHorizontal size={21} aria-hidden="true" />
-            {activeLabel && <span className={styles.filterDot} />}
-          </button>
+          {searchActive ? (
+            <button
+              type="button"
+              className={styles.searchDone}
+              onClick={() => searchInputRef.current?.blur()}
+            >
+              Listo
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={styles.filterButton}
+              data-active={Boolean(activeLabel) || filtersOpen || undefined}
+              aria-haspopup="dialog"
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen(true)}
+              aria-label={activeLabel ? `Filtrar revisiones, filtro activo ${activeLabel}` : "Filtrar revisiones"}
+            >
+              <SlidersHorizontal size={21} aria-hidden="true" />
+              {activeLabel && <span className={styles.filterDot} />}
+            </button>
+          )}
         </form>
       </div>
       <div className={styles.toolbar}>
-        {puedePreguntar && (
-          <button
-            type="button"
-            className={styles.askButton}
-            disabled={!archive.online}
-            onClick={() => {
-              void inteligente.preguntar(archive.searchInput);
-              irAlInicio();
-            }}
-          >
-            <Sparkles size={17} aria-hidden="true" />
-            <span>{archive.online ? `Preguntar «${archive.searchInput.trim()}»` : "Preguntar requiere conexión"}</span>
-          </button>
-        )}
+        {!searchActive && botonPreguntar}
         <div
           className={styles.segmented}
           role="group"
@@ -587,26 +731,26 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
             </button>
           </div>
         )}
-        <span className="sr-only" role="status">
-          {busqueda
-            ? busqueda.estado === "buscando"
-              ? "Buscando la respuesta"
-              : busqueda.estado === "error"
-                ? busqueda.error
-                : busqueda.ajustando
-                  ? "Ajustando filtros"
-                  : busqueda.cargandoMas
-                    ? "Cargando más revisiones"
-                    : etiquetaConteoBusqueda(busqueda.tipo, busqueda.total)
-            : archive.loading
-              ? "Buscando revisiones"
-              : archive.loadingMore
-                ? "Cargando más revisiones"
-                : `${archive.total} ${archive.total === 1 ? "revisión encontrada" : "revisiones encontradas"}`}
-        </span>
       </div>
+      <span className="sr-only" role="status">
+        {busqueda
+          ? busqueda.estado === "buscando"
+            ? "Buscando la respuesta"
+            : busqueda.estado === "error"
+              ? busqueda.error
+              : busqueda.ajustando
+                ? "Ajustando filtros"
+                : busqueda.cargandoMas
+                  ? "Cargando más revisiones"
+                  : etiquetaConteoBusqueda(busqueda.tipo, busqueda.total)
+          : cargandoBusqueda
+            ? "Buscando revisiones"
+            : archive.loadingMore
+              ? "Cargando más revisiones"
+              : `${archive.total} ${archive.total === 1 ? "revisión encontrada" : "revisiones encontradas"}`}
+      </span>
 
-      {guardadas.length > 0 && (
+      {!searchActive && guardadas.length > 0 && (
         <section className={styles.saved} aria-label="Revisiones sin terminar">
           <div className={styles.dayHeading}>
             <h2>Sin terminar</h2>
@@ -642,175 +786,221 @@ export function RevisionesScreen({ onEditarPendiente, onCompletarPendiente, onCo
         </section>
       )}
 
-      {busqueda ? (
-        <section className={styles.answer} aria-label="Respuesta de la búsqueda" aria-busy={busqueda.estado === "buscando"}>
-          <div className={styles.answerHeading}>
-            <Sparkles size={17} aria-hidden="true" />
-            <span>{busqueda.pregunta}</span>
-            <button type="button" aria-label="Cerrar respuesta" onClick={inteligente.cerrar}>
-              <X size={18} />
-            </button>
-          </div>
-          {busqueda.estado === "buscando" ? (
-            <div className={styles.answerBody} role="status">
-              <div className="skeleton" style={{ width: "85%", height: 14 }} />
-              <div className="skeleton" style={{ width: "55%", height: 14 }} />
-              <span className="sr-only">Buscando la respuesta</span>
+      <div ref={resultsAreaRef} className={styles.resultsArea}>
+        <div className={styles.resultsInner}>
+          {searchActive && !hayBusqueda && !busqueda ? (
+            <div className={styles.searchHint}>
+              <strong>{contextoBusqueda}</strong>
+              <span>Busca por casita o quien revisa, o escribe una pregunta.</span>
             </div>
-          ) : busqueda.estado === "error" ? (
-            <div className={styles.answerBody} role="status">
-              <p>{busqueda.error}</p>
-              <button
-                type="button"
-                className="text-action"
-                disabled={!archive.online}
-                onClick={() => void inteligente.preguntar(busqueda.pregunta)}
-              >
-                Reintentar
-              </button>
-            </div>
-          ) : (
-            <>
-              {chipsBusqueda.length > 0 && (
-                <div className={styles.chips} aria-label="Filtros de la búsqueda">
-                  {chipsBusqueda.map((chip) => (
-                    <button
-                      key={chip.id}
-                      type="button"
-                      aria-label={`Quitar filtro ${chip.etiqueta}`}
-                      disabled={busqueda.ajustando}
-                      onClick={() => void inteligente.quitar(chip.id)}
-                    >
-                      {chip.etiqueta}
-                      <X size={14} aria-hidden="true" />
-                    </button>
+          ) : busqueda ? (
+            <section className={styles.answer} aria-label="Respuesta de la búsqueda" aria-busy={busqueda.estado === "buscando"}>
+              <div className={styles.answerHeading}>
+                <Sparkles size={17} aria-hidden="true" />
+                <span>{busqueda.pregunta}</span>
+                <button
+                  type="button"
+                  data-preserve-keyboard={searchActive ? "" : undefined}
+                  aria-label="Cerrar respuesta"
+                  onClick={inteligente.cerrar}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              {busqueda.estado === "buscando" ? (
+                <div className={styles.answerBody} role="status">
+                  <div className="skeleton" style={{ width: "85%", height: 14 }} />
+                  <div className="skeleton" style={{ width: "55%", height: 14 }} />
+                  <span className="sr-only">Buscando la respuesta</span>
+                </div>
+              ) : busqueda.estado === "error" ? (
+                <div className={styles.answerBody} role="status">
+                  <p>{busqueda.error}</p>
+                  <button
+                    type="button"
+                    className="text-action"
+                    data-preserve-keyboard={searchActive ? "" : undefined}
+                    disabled={!archive.online}
+                    onClick={() => void inteligente.preguntar(busqueda.pregunta)}
+                  >
+                    Reintentar
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {chipsBusqueda.length > 0 && (
+                    <div className={styles.chips} aria-label="Filtros de la búsqueda">
+                      {chipsBusqueda.map((chip) => (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          data-preserve-keyboard={searchActive ? "" : undefined}
+                          aria-label={`Quitar filtro ${chip.etiqueta}`}
+                          disabled={busqueda.ajustando}
+                          onClick={() => void inteligente.quitar(chip.id)}
+                        >
+                          {chip.etiqueta}
+                          <X size={14} aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className={styles.answerBody} role="status" aria-busy={busqueda.ajustando}>
+                    {!busqueda.ajustando && !busqueda.ajustada && busqueda.respuesta ? (
+                      <RespuestaBusqueda key={busqueda.respuesta} texto={busqueda.respuesta} />
+                    ) : (
+                      <p>
+                        {busqueda.ajustando
+                          ? "Ajustando filtros…"
+                          : busqueda.ajustada
+                            ? `Filtros ajustados: ${busqueda.total} ${busqueda.total === 1 ? "revisión" : "revisiones"}.`
+                            : busqueda.revisiones.length ? "Estas son las revisiones que coinciden." : "No encontramos revisiones que coincidan."}
+                      </p>
+                    )}
+                    {busqueda.errorAjuste && <p>{busqueda.errorAjuste}</p>}
+                  </div>
+                  {busqueda.total > 0 && !busqueda.ajustando && (
+                    <div className={styles.dayHeading}>
+                      <h2>{etiquetaConteoBusqueda(busqueda.tipo, busqueda.total)}</h2>
+                      {busqueda.revisiones.length < busqueda.total && (
+                        <span className={styles.total}>{busqueda.revisiones.length} de {busqueda.total}</span>
+                      )}
+                    </div>
+                  )}
+                  {busqueda.revisiones.length > 0 && (
+                    <div className={styles.list}>
+                      {busqueda.revisiones.map(renderRevision)}
+                    </div>
+                  )}
+                  <div ref={busquedaSentinelRef} className="list-sentinel">
+                    {busqueda.cargandoMas ? "Cargando más…" : busqueda.errorMas ? (
+                      <button
+                        type="button"
+                        className="text-action"
+                        data-preserve-keyboard={searchActive ? "" : undefined}
+                        onClick={() => void cargarMas()}
+                      >
+                        {busqueda.errorMas} Reintentar
+                      </button>
+                    ) : busquedaConMas && !busqueda.ajustando ? (
+                      <button
+                        type="button"
+                        className="text-action"
+                        data-preserve-keyboard={searchActive ? "" : undefined}
+                        onClick={() => void cargarMas()}
+                      >
+                        Ver más revisiones ({busqueda.total - busqueda.revisiones.length})
+                      </button>
+                    ) : null}
+                  </div>
+                </>
+              )}
+            </section>
+          ) : (<>
+            {searchActive && (archiveHasMore || archive.loadingMore) && (
+              <div ref={sentinelRef} className="list-sentinel">
+                {archive.loadingMore ? "Cargando más…" : null}
+              </div>
+            )}
+            <div
+              key={`${archive.period}|${archive.date}`}
+              className={styles.groups}
+              data-direction={searchActive ? "none" : listTransition.direction}
+              aria-busy={cargandoBusqueda || archive.loadingMore}
+            >
+              {cargandoBusqueda ? (
+                <div className={styles.list} aria-hidden="true">
+                  {(searchActive ? [0, 1, 2] : [0, 1, 2, 3]).map((item) => (
+                    <div key={item} className={styles.row}>
+                      <div className={`${styles.plaque} skeleton`} />
+                      <div className={styles.content}>
+                        <div className="skeleton" style={{ width: "42%", height: 18, borderRadius: 7 }} />
+                        <div className="skeleton" style={{ width: "58%", height: 14, borderRadius: 7 }} />
+                      </div>
+                      <div className="skeleton" style={{ width: 42, height: 13, borderRadius: 6 }} />
+                    </div>
                   ))}
                 </div>
+              ) : (
+                // Reversed in searchMode so the newest match sits right above the search field.
+                (searchActive ? Array.from(groups).reverse() : Array.from(groups)).map(([day, dayRows]) => {
+                  const label = dayLabel(day, archive.today);
+                  const collapsed = collapsedDays.has(day);
+                  const rowsToRender = searchActive ? [...dayRows].reverse() : dayRows;
+                  return (
+                    <section key={day} aria-label={label}>
+                      <h2 className={styles.dayHeading}>
+                        <button
+                          type="button"
+                          data-preserve-keyboard={searchActive ? "" : undefined}
+                          aria-expanded={!collapsed}
+                          aria-controls={`revisiones-${day}`}
+                          onClick={(event) => toggleDay(day, event.currentTarget)}
+                        >
+                          {label}
+                          {(label === "Hoy" || label === "Ayer") && <span className={styles.dayDate}>{fechaCorta(day, archive.today)}</span>}
+                          <span className={styles.dayCount}>{dayRows.length} {dayRows.length === 1 ? "revisión" : "revisiones"}</span>
+                          <ChevronDown size={17} aria-hidden="true" />
+                        </button>
+                      </h2>
+                      <div className={styles.list} id={`revisiones-${day}`} hidden={collapsed}>
+                        {rowsToRender.map(renderRevision)}
+                      </div>
+                    </section>
+                  );
+                })
               )}
-              <div className={styles.answerBody} role="status" aria-busy={busqueda.ajustando}>
-                {!busqueda.ajustando && !busqueda.ajustada && busqueda.respuesta ? (
-                  <RespuestaBusqueda key={busqueda.respuesta} texto={busqueda.respuesta} />
-                ) : (
-                  <p>
-                    {busqueda.ajustando
-                      ? "Ajustando filtros…"
-                      : busqueda.ajustada
-                        ? `Filtros ajustados: ${busqueda.total} ${busqueda.total === 1 ? "revisión" : "revisiones"}.`
-                        : busqueda.revisiones.length ? "Estas son las revisiones que coinciden." : "No encontramos revisiones que coincidan."}
-                  </p>
-                )}
-                {busqueda.errorAjuste && <p>{busqueda.errorAjuste}</p>}
-              </div>
-              {busqueda.total > 0 && !busqueda.ajustando && (
-                <div className={styles.dayHeading}>
-                  <h2>{etiquetaConteoBusqueda(busqueda.tipo, busqueda.total)}</h2>
-                  {busqueda.revisiones.length < busqueda.total && (
-                    <span className={styles.total}>{busqueda.revisiones.length} de {busqueda.total}</span>
+            </div>
+            {!cargandoBusqueda && archive.rows.length === 0 ? (
+              <div className="empty-state">
+                <div className="empty-icon">
+                  {archive.searchInput || archive.filterCount ? (
+                    <Search size={27} />
+                  ) : (
+                    <ClipboardCheck size={27} />
                   )}
                 </div>
-              )}
-              {busqueda.revisiones.length > 0 && (
-                <div className={styles.list}>
-                  {busqueda.revisiones.map(renderRevision)}
-                </div>
-              )}
-              <div ref={busquedaSentinelRef} className="list-sentinel">
-                {busqueda.cargandoMas ? "Cargando más…" : busqueda.errorMas ? (
-                  <button type="button" className="text-action" onClick={() => void cargarMas()}>
-                    {busqueda.errorMas} Reintentar
-                  </button>
-                ) : busquedaConMas && !busqueda.ajustando ? (
-                  <button type="button" className="text-action" onClick={() => void cargarMas()}>
-                    Ver más revisiones ({busqueda.total - busqueda.revisiones.length})
+                <h3>
+                  {archive.searchInput || archive.filterCount
+                    ? archive.date ? `Sin resultados el ${fechaTexto(archive.date)}` : "Sin resultados"
+                    : archive.online ? "Aún no hay revisiones" : "Sin revisiones guardadas"}
+                </h3>
+                <p>
+                  {archive.searchInput || archive.filterCount
+                    ? "Prueba con otra casita, otro nombre o una fecha diferente."
+                    : archive.online
+                      ? "Toca el botón + para crear la primera revisión."
+                      : "Cuando recuperes la conexión podrás consultar el historial."}
+                </p>
+                {archive.searchInput || archive.filterCount > 0 ? (
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    data-preserve-keyboard={searchActive ? "" : undefined}
+                    onClick={() => {
+                      prepararFiltro();
+                      if (searchActive && hayBusqueda && !archive.filterCount) {
+                        archive.setSearchInput("");
+                      } else {
+                        archive.resetFilters();
+                      }
+                      if (searchActive) searchInputRef.current?.focus();
+                    }}
+                  >
+                    {searchActive && hayBusqueda && !archive.filterCount ? "Limpiar búsqueda" : "Limpiar filtros"}
                   </button>
                 ) : null}
               </div>
-            </>
-          )}
-        </section>
-      ) : (<>
-      <div
-        key={`${archive.period}|${archive.date}`}
-        className={styles.groups}
-        data-direction={listTransition.direction}
-        aria-busy={archive.loading || archive.loadingMore}
-      >
-        {archive.loading ? (
-          <div className={styles.list} aria-hidden="true">
-            {[0, 1, 2, 3].map((item) => (
-              <div key={item} className={styles.row}>
-                <div className={`${styles.plaque} skeleton`} />
-                <div className={styles.content}>
-                  <div className="skeleton" style={{ width: "42%", height: 18, borderRadius: 7 }} />
-                  <div className="skeleton" style={{ width: "58%", height: 14, borderRadius: 7 }} />
-                </div>
-                <div className="skeleton" style={{ width: 42, height: 13, borderRadius: 6 }} />
+            ) : null}
+            {!searchActive && (
+              <div ref={sentinelRef} className="list-sentinel">
+                {archive.loadingMore ? "Cargando más…" : null}
               </div>
-            ))}
-          </div>
-        ) : (
-          Array.from(groups, ([day, dayRows]) => {
-            const label = dayLabel(day, archive.today);
-            const collapsed = collapsedDays.has(day);
-            return (
-              <section key={day} aria-label={label}>
-                <h2 className={styles.dayHeading}>
-                  <button
-                    type="button"
-                    aria-expanded={!collapsed}
-                    aria-controls={`revisiones-${day}`}
-                    onClick={(event) => toggleDay(day, event.currentTarget)}
-                  >
-                    {label}
-                    {(label === "Hoy" || label === "Ayer") && <span className={styles.dayDate}>{fechaCorta(day, archive.today)}</span>}
-                    <span className={styles.dayCount}>{dayRows.length} {dayRows.length === 1 ? "revisión" : "revisiones"}</span>
-                    <ChevronDown size={17} aria-hidden="true" />
-                  </button>
-                </h2>
-                <div className={styles.list} id={`revisiones-${day}`} hidden={collapsed}>
-                  {dayRows.map(renderRevision)}
-                </div>
-              </section>
-            );
-          })
-        )}
-      </div>
-      {!archive.loading && archive.rows.length === 0 ? (
-        <div className="empty-state">
-          <div className="empty-icon">
-            {archive.searchInput || archive.filterCount ? (
-              <Search size={27} />
-            ) : (
-              <ClipboardCheck size={27} />
             )}
-          </div>
-          <h3>
-            {archive.searchInput || archive.filterCount
-              ? archive.date ? `Sin resultados el ${fechaTexto(archive.date)}` : "Sin resultados"
-              : archive.online ? "Aún no hay revisiones" : "Sin revisiones guardadas"}
-          </h3>
-          <p>
-            {archive.searchInput || archive.filterCount
-              ? "Prueba con otra casita, otro nombre o una fecha diferente."
-              : archive.online
-                ? "Toca el botón + para crear la primera revisión."
-                : "Cuando recuperes la conexión podrás consultar el historial."}
-          </p>
-          {archive.searchInput || archive.filterCount > 0 ? (
-            <button
-              className="secondary-button"
-              type="button"
-              onClick={() => { prepararFiltro(); archive.resetFilters(); }}
-            >
-              Limpiar filtros
-            </button>
-          ) : null}
+            {searchActive && botonPreguntar}
+          </>)}
         </div>
-      ) : null}
-      <div ref={sentinelRef} className="list-sentinel">
-        {archive.loadingMore ? "Cargando más…" : null}
       </div>
-      </>)}
 
       <BottomSheet
         swipeToClose

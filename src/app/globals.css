@@ -3469,8 +3469,14 @@ div.revision-photo-open { background-position: center; background-size: cover; }
   flex-shrink: 0;
 }
 
-/* Eventos search mode (focused search field docked above the keyboard). */
+/* Docked search mode (focused search field docked above the keyboard). */
 :root[data-eventos-search] .app-header,
-:root[data-eventos-search] .bottom-navigation {
+:root[data-eventos-search] .bottom-navigation,
+:root[data-revisiones-search] .app-header,
+:root[data-revisiones-search] .bottom-navigation,
+:root[data-revisiones-search] .new-revision-fab,
+:root[data-revisiones-search] .new-revision-options,
+:root[data-revisiones-search] .new-revision-scrim,
+:root[data-revisiones-search] .scroll-top-fab {
   display: none;
 }
