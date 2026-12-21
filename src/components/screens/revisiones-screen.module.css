@@ -1029,7 +1029,7 @@
   z-index: 32;
   transform: translateY(-100%);
   margin: 0;
-  padding: 8px max(16px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
+  padding: 8px max(16px, env(safe-area-inset-right)) 6px
     max(16px, env(safe-area-inset-left));
   border-top: 1px solid var(--border);
   background: var(--background);
@@ -1070,7 +1070,7 @@
   bottom: auto;
   left: 0;
   z-index: 31;
-  height: calc(var(--rev-search-vh, 100dvh) - var(--rev-dock-h, 65px));
+  height: calc(var(--rev-search-vh, 100dvh) - var(--rev-dock-h, 63px));
   display: flex;
   /* Anchors the results to the bottom, next to the field, and starts scrolled there. */
   flex-direction: column-reverse;
