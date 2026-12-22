@@ -47,7 +47,9 @@ function ChipsGrupo({
       {rows.map((chip) => {
         const upsell = chip.tone === "blue" && group.id !== "upsell";
         const backToBack = chip.tone === "olive" && group.id !== "pendiente_guardar";
-        const salida = chip.tone === "rose" && group.id === "pendiente_guardar";
+        const salida =
+          chip.tone === "rose" &&
+          (group.id === "pendiente_guardar" || group.id === "ocupacion");
         const estado = upsell
           ? `${titulo}, Upsell`
           : backToBack

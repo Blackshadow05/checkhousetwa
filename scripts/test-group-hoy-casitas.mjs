@@ -76,19 +76,32 @@ function memoFila({
   };
 }
 
-// Quien llega hoy también se copia a En ocupación (se prueba aparte, con las
-// funciones reales). Estos helpers devuelven la vista sin esa copia para que los
-// tests existentes sigan comprobando la ubicación principal de cada casita.
+// Quien llega hoy y los Check out en Pendiente de Guardar también se copian a
+// En ocupación (se prueba aparte, con las funciones reales). Estos helpers
+// devuelven la vista sin esas copias para que los tests existentes sigan
+// comprobando la ubicación principal de cada casita.
 function sinCopiaDeLlegadas(groups) {
   const llegadas = new Set(
     groups
       .filter((item) => item.id === "check_in" || item.id === "check_in_hoy")
       .flatMap((item) => item.rows.map((chip) => chip.casita)),
   );
+  const salidasPendientes = new Set(
+    groups
+      .filter((item) => item.id === "ocupacion")
+      .flatMap((item) => item.sections ?? [])
+      .filter((section) => section.id === "pendiente_guardar")
+      .flatMap((section) => section.rows.filter((chip) => chip.tone === "rose").map((chip) => chip.casita)),
+  );
   return groups
     .map((item) =>
       item.id === "ocupacion"
-        ? { ...item, rows: item.rows.filter((chip) => !llegadas.has(chip.casita)) }
+        ? {
+            ...item,
+            rows: item.rows.filter(
+              (chip) => !llegadas.has(chip.casita) && !salidasPendientes.has(chip.casita),
+            ),
+          }
         : item,
     )
     .filter((item) => item.id !== "ocupacion" || item.rows.length || item.sections?.length);
@@ -857,7 +870,7 @@ const tests = [
     },
   },
   {
-    name: "Llegada de mañana no se copia a En ocupación; salida de hoy tampoco",
+    name: "Llegada de mañana no se copia a En ocupación; salida de hoy en pendiente sí aparece en rojo",
     run() {
       const manana = revision({ id: "lm-ci", casita: "8", caja_fuerte: "Check in", created_at: `${HOY} 09:00` });
       const sale = revision({ id: "lm-out", casita: "9", caja_fuerte: "Check in", created_at: `${HOY} 08:00` });
@@ -869,7 +882,11 @@ const tests = [
       const groups = groupHoyCasitasConMemoReal([manana, sale], HOY, [], memo);
       assert.deepEqual(chips(groups, "check_in_manana"), [{ casita: "8", tone: "sage" }]);
       assert.equal(chips(groups, "ocupacion").some((chip) => chip.casita === "8"), false);
-      assert.equal(chips(groups, "ocupacion").some((chip) => chip.casita === "9"), false);
+      assert.deepEqual(chips(groups, "ocupacion"), [{ casita: "9", tone: "rose" }]);
+      assert.deepEqual(chipsSeccion(groups, "ocupacion", "pendiente_guardar"), [
+        { casita: "9", tone: "rose" },
+      ]);
+      assert.equal(contarCasitasHoy(groups), 2);
     },
   },
   {
@@ -1502,6 +1519,7 @@ const tests = [
         { casita: "12", tone: "blue" },
         { casita: "20", tone: "olive" },
         { casita: "22", tone: "olive" },
+        { casita: "43", tone: "rose" },
       ]);
       assert.deepEqual(chipsSeccion(groups, "ocupacion", "pendiente_guardar"), [
         { casita: "43", tone: "rose" },
@@ -1533,6 +1551,61 @@ const tests = [
       );
       const kept = keepInicioRevisiones([siDespues, btbCasa, ...recientes], HOY);
       assert.equal(kept.some((row) => row.id === "btb-casa"), true);
+    },
+  },
+  {
+    name: "Check out en Pendiente de Guardar aparece en En ocupación en rojo y desaparece de ocupación al dejar de estar pendiente",
+    run() {
+      const enCasa = revision({ id: "co-pg-7", casita: "7", caja_fuerte: "Check in", created_at: `${AYER} 10:00` });
+      const saleCheckIn = revision({ id: "co-pg-21", casita: "21", caja_fuerte: "Check in", created_at: `${AYER} 11:00` });
+      const saleUpsell = revision({ id: "co-pg-14", casita: "14", caja_fuerte: "Upsell", created_at: `${AYER} 12:00` });
+      const saleParaSi = revision({ id: "co-pg-30", casita: "30", caja_fuerte: "Check in", created_at: `${AYER} 13:00` });
+      const pendienteAmber = revision({ id: "co-pg-16", casita: "16", caja_fuerte: "Check in", created_at: `${AYER} 14:00` });
+      const memo = [
+        memoFila({ casita: "7", tipo: "In house Guests", fecha_memo: HOY, llegada_fecha: AYER, salida_fecha: MANANA }),
+        memoFila({ casita: "21", tipo: "Today´s Departure", fecha_memo: HOY, llegada_fecha: AYER, salida_fecha: HOY }),
+        memoFila({ casita: "14", tipo: "Today´s Departure", fecha_memo: HOY, llegada_fecha: AYER, salida_fecha: HOY }),
+        memoFila({ casita: "30", tipo: "Today´s Departure", fecha_memo: HOY, llegada_fecha: AYER, salida_fecha: HOY }),
+      ];
+
+      // Mientras siguen en Pendiente de Guardar: los check out (rose) aparecen también en En ocupación en rojo;
+      // el pendiente amber (sin salida hoy) NO se copia a En ocupación.
+      const antes = groupHoyCasitasConMemoReal(
+        [enCasa, saleCheckIn, saleParaSi, pendienteAmber],
+        HOY,
+        [saleUpsell],
+        memo,
+      );
+      assert.deepEqual(chips(antes, "ocupacion"), [
+        { casita: "7", tone: "sage" },
+        { casita: "14", tone: "rose" },
+        { casita: "21", tone: "rose" },
+        { casita: "30", tone: "rose" },
+      ]);
+      assert.deepEqual(chipsSeccion(antes, "ocupacion", "pendiente_guardar"), [
+        { casita: "14", tone: "rose" },
+        { casita: "16", tone: "amber" },
+        { casita: "21", tone: "rose" },
+        { casita: "30", tone: "rose" },
+      ]);
+      assert.equal(contarCasitasHoy(antes), 5);
+
+      // Cuando dejan de estar en Pendiente de Guardar (Check out, Guardar Upsell o Si), ya no aparecen en En ocupación.
+      const checkOut21 = revision({ id: "co-done-21", casita: "21", caja_fuerte: "Check out", created_at: `${HOY} 11:30` });
+      const guardarUpsell14 = revision({ id: "co-done-14", casita: "14", caja_fuerte: "Guardar Upsell", created_at: `${HOY} 11:40` });
+      const si30 = revision({ id: "co-done-30", casita: "30", caja_fuerte: "Si", created_at: `${HOY} 11:50` });
+      const despues = groupHoyCasitasConMemoReal(
+        [checkOut21, guardarUpsell14, si30, enCasa, saleCheckIn, saleParaSi, pendienteAmber],
+        HOY,
+        [saleUpsell],
+        memo,
+      );
+      assert.deepEqual(chips(despues, "ocupacion"), [{ casita: "7", tone: "sage" }]);
+      assert.deepEqual(chipsSeccion(despues, "ocupacion", "pendiente_guardar"), [
+        { casita: "16", tone: "amber" },
+      ]);
+      assert.deepEqual(chips(despues, "check_out"), [{ casita: "21", tone: "rose" }]);
+      assert.equal(contarCasitasHoy(despues), 3);
     },
   },
 ];
