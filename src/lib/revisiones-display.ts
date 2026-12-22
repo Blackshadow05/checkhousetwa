@@ -538,6 +538,13 @@ export function groupHoyCasitas(
         tone: esSalidaHoy ? "rose" : "amber",
       };
     });
+    // Check out pendiente de guardar también aparece en En ocupación en rojo;
+    // al salir de Pendiente de Guardar deja de aparecer en ocupación.
+    for (const chip of pendienteChips) {
+      if (chip.tone !== "rose" || enOcupacion.has(chip.casita)) continue;
+      enOcupacion.add(chip.casita);
+      sueltas.push({ ...chip });
+    }
     sections.push({
       id: "pendiente_guardar",
       label: "Pendiente de Guardar",
