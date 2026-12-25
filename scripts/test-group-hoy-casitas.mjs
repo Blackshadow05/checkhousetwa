@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { groupHoyCasitasConMemo as groupHoyCasitasConMemoReal } from "../src/lib/hoy-casitas-board.ts";
+import { casitasSinRevision } from "../src/lib/casitas-sin-revision.ts";
+import {
+  casitasEnOcupacion,
+  groupHoyCasitasConMemo as groupHoyCasitasConMemoReal,
+} from "../src/lib/hoy-casitas-board.ts";
 import {
   casitasConLlegada,
   casitasConLlegadaHoy,
@@ -1606,6 +1610,70 @@ const tests = [
       ]);
       assert.deepEqual(chips(despues, "check_out"), [{ casita: "21", tone: "rose" }]);
       assert.equal(contarCasitasHoy(despues), 3);
+    },
+  },
+  {
+    name: "Sin revisión excluye casitas en ocupación pero mantiene las Room Move y las desocupadas",
+    run() {
+      const hoy = "2026-12-25";
+      const vieja = "2026-12-10 10:00";
+      const reciente = "2026-12-24 10:00";
+      const memo = [
+        // 50: In house con Check in viejo (>7 días) → en En ocupación, se excluye de Sin revisión
+        memoFila({ casita: "50", tipo: "In house Guests", fecha_memo: hoy, llegada_fecha: "2026-12-17", salida_fecha: "2027-01-04" }),
+        // 44: In house con Room Move viejo (>7 días) → no se excluye de Sin revisión
+        memoFila({ casita: "44", tipo: "In house Guests", fecha_memo: hoy, llegada_fecha: "2026-12-10", salida_fecha: "2027-01-06" }),
+        // 31: In house con Check in previo y luego Room Move (>7 días) → Room Move tampoco se excluye de Sin revisión
+        memoFila({ casita: "31", tipo: "In house Guests", fecha_memo: hoy, llegada_fecha: "2026-12-10", salida_fecha: "2027-01-06" }),
+        // 17: Check out hoy todavía en Pendiente de Guardar (rojo en En ocupación) → se excluye de Sin revisión
+        memoFila({ casita: "17", tipo: "Today´s Departure", fecha_memo: hoy, llegada_fecha: "2026-12-15", salida_fecha: hoy }),
+        // 15: Salida hoy ya guardada (Si viejo) → no está en En ocupación
+        memoFila({ casita: "15", tipo: "Today´s Departure", fecha_memo: hoy, llegada_fecha: "2026-10-30", salida_fecha: hoy }),
+      ];
+      const rows = [
+        revision({ id: "sr-50", casita: "50", caja_fuerte: "Check in", created_at: "2026-12-16 23:31" }),
+        revision({ id: "sr-44", casita: "44", caja_fuerte: "Room Move", created_at: "2026-12-16 11:29" }),
+        revision({ id: "sr-31-rm", casita: "31", caja_fuerte: "Room Move", created_at: "2026-12-16 12:00" }),
+        revision({ id: "sr-31-ci", casita: "31", caja_fuerte: "Check in", created_at: "2026-12-10 12:00" }),
+        revision({ id: "sr-17", casita: "17", caja_fuerte: "Check in", created_at: "2026-12-16 15:00" }),
+        revision({ id: "sr-15", casita: "15", caja_fuerte: "Si", created_at: "2026-10-12 09:43" }),
+        // 16: Pendiente de Guardar amber (desocupada, sin salida hoy) → sigue en Sin revisión
+        revision({ id: "sr-16", casita: "16", caja_fuerte: "Check in", created_at: vieja }),
+        // 19: Revisada ayer → no está en Sin revisión
+        revision({ id: "sr-19", casita: "19", caja_fuerte: "Si", created_at: reciente }),
+      ];
+      const upsells = [
+        // 28: Upsell vigente desocupado (>7 días) → sigue en Sin revisión
+        revision({ id: "sr-28", casita: "28", caja_fuerte: "Upsell", created_at: vieja }),
+      ];
+
+      const groups = groupHoyCasitasConMemoReal(rows, hoy, upsells, memo);
+      const ocupadas = casitasEnOcupacion(groups, rows);
+      assert.equal(ocupadas.has("50"), true);
+      assert.equal(ocupadas.has("17"), true);
+      assert.equal(ocupadas.has("44"), false);
+      assert.equal(ocupadas.has("31"), false);
+      assert.equal(ocupadas.has("15"), false);
+      assert.equal(ocupadas.has("16"), false);
+      assert.equal(ocupadas.has("28"), false);
+
+      const activity = rows.map(({ id, casita, created_at }) => ({ id, casita, created_at }));
+      const sinRev7 = casitasSinRevision(activity, hoy, 7, ocupadas);
+      assert.ok(sinRev7);
+      assert.equal(sinRev7.includes("50"), false);
+      assert.equal(sinRev7.includes("17"), false);
+      assert.equal(sinRev7.includes("19"), false);
+      assert.equal(sinRev7.includes("44"), true);
+      assert.equal(sinRev7.includes("31"), true);
+      assert.equal(sinRev7.includes("15"), true);
+      assert.equal(sinRev7.includes("16"), true);
+      assert.equal(sinRev7.includes("28"), true);
+
+      // Sin exclusión, 50 y 17 sí salían en Sin revisión (>7 días).
+      const sinFiltro = casitasSinRevision(activity, hoy, 7);
+      assert.ok(sinFiltro);
+      assert.equal(sinFiltro.includes("50"), true);
+      assert.equal(sinFiltro.includes("17"), true);
     },
   },
 ];

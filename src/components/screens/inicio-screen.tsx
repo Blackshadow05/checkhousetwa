@@ -24,7 +24,7 @@ import { fechaTexto } from "@/lib/fechas";
 import { weekdayName } from "@/lib/menus";
 import { useOperacionesMemo } from "@/hooks/use-operaciones-memo";
 import { HOY_GRUPO_CHIP_LIMITE, chipsVisiblesGrupo, grupoMuestraExpansion } from "@/lib/hoy-casitas-expansion";
-import { groupHoyCasitasConMemo } from "@/lib/hoy-casitas-board";
+import { casitasEnOcupacion, groupHoyCasitasConMemo } from "@/lib/hoy-casitas-board";
 import { casitaNumber, contarCasitasHoy, initials } from "@/lib/revisiones-display";
 import { useOnline } from "@/lib/use-online";
 import { usePullToRefresh } from "@/lib/use-pull-to-refresh";
@@ -233,7 +233,14 @@ export function InicioScreen({
     [revisiones, today, upsells, memoRows],
   );
   const totalHoy = contarCasitasHoy(groups);
-  const pendientes = casitasSinRevision(revisionActivity, today, days);
+  const ocupadas = useMemo(
+    () => casitasEnOcupacion(groups, revisiones),
+    [groups, revisiones],
+  );
+  const pendientes = useMemo(
+    () => casitasSinRevision(revisionActivity, today, days, ocupadas),
+    [revisionActivity, today, days, ocupadas],
+  );
 
   usePullToRefresh(
     screenRef,
