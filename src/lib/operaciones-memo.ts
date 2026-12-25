@@ -173,6 +173,25 @@ export function casitasConSalidaHoy(filas: readonly OperacionMemo[], hoy: string
   return casitas;
 }
 
+// Última salida registrada antes de hoy por casita, para no reutilizar un
+// Check in o Upsell de una estadía anterior como montaje de una nueva llegada.
+export function ultimasSalidasPrevias(
+  filas: readonly OperacionMemo[],
+  hoy: string,
+): Map<string, string> {
+  const salidas = new Map<string, string>();
+  for (const fila of filas) {
+    if (!fila.salida_fecha || fila.salida_fecha >= hoy) continue;
+    const numero = numeroCasita(fila.casita);
+    if (!numero) continue;
+    const actual = salidas.get(numero);
+    if (!actual || fila.salida_fecha > actual) {
+      salidas.set(numero, fila.salida_fecha);
+    }
+  }
+  return salidas;
+}
+
 function numeroCasita(casita: string) {
   const numero = Number(casita.trim());
   if (!Number.isInteger(numero) || numero < 1) return null;

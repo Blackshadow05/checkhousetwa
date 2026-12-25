@@ -1676,6 +1676,106 @@ const tests = [
       assert.equal(sinFiltro.includes("17"), true);
     },
   },
+  {
+    name: "Check in viejo (casita 40) no aparece en Check in de mañana ni de hoy hasta que se registre uno nuevo",
+    run() {
+      const hoy = "2026-12-25";
+      const manana = "2026-12-26";
+      const checkInViejo = revision({
+        id: "c40-viejo",
+        casita: "40",
+        caja_fuerte: "Check in",
+        created_at: "2026-12-21 23:58",
+      });
+      const ocupadaVieja = revision({
+        id: "c7-viejo",
+        casita: "7",
+        caja_fuerte: "Check in",
+        created_at: "2026-12-21 23:05",
+      });
+      const memo = [
+        memoFila({ casita: "40", tipo: "Today´s Departure", fecha_memo: "2026-12-24", llegada_fecha: "2026-12-22", salida_fecha: "2026-12-24" }),
+        memoFila({ casita: "40", tipo: "Today's Arrivals", fecha_memo: manana, llegada_fecha: manana, salida_fecha: "2026-12-31" }),
+        memoFila({ casita: "7", tipo: "In house Guests", fecha_memo: hoy, llegada_fecha: "2026-12-22", salida_fecha: manana }),
+        memoFila({ casita: "7", tipo: "Today's Arrivals", fecha_memo: manana, llegada_fecha: manana, salida_fecha: "2026-12-30" }),
+      ];
+
+      // El 25 (víspera): el Check in del 21 NO debe salir en Check in de mañana; la 40 va a Pendiente de Guardar y la 7 sigue En ocupación.
+      const diaVispera = groupHoyCasitasConMemoReal([checkInViejo, ocupadaVieja], hoy, [], memo);
+      assert.equal(grupo(diaVispera, "check_in_manana"), null);
+      assert.deepEqual(chips(diaVispera, "ocupacion"), [{ casita: "7", tone: "sage" }]);
+      assert.deepEqual(chipsSeccion(diaVispera, "ocupacion", "pendiente_guardar"), [
+        { casita: "40", tone: "amber" },
+      ]);
+
+      // Incluso si se pasa llegadasManana manualmente con una casita ocupada, no entra en Check in de mañana.
+      const manual = agrupar_real({
+        rows: [ocupadaVieja],
+        today: hoy,
+        llegadas: new Set(["7"]),
+        llegadasHoy: new Set(),
+        llegadasManana: new Set(["7"]),
+        estadias: new Map([["7", { llegada: "2026-12-22", salida: manana }]]),
+        inHouseDelDia: new Set(["7"]),
+      });
+      assert.equal(grupo(manual, "check_in_manana"), null);
+      assert.deepEqual(chips(manual, "ocupacion"), [{ casita: "7", tone: "sage" }]);
+
+      // Si hoy (25) se hace el nuevo Check in de la 40, entonces SÍ aparece en Check in de mañana.
+      const checkInHoy = revision({
+        id: "c40-hoy",
+        casita: "40",
+        caja_fuerte: "Check in",
+        created_at: `${hoy} 18:10`,
+      });
+      const conNuevoHoy = groupHoyCasitasConMemoReal([checkInHoy, checkInViejo, ocupadaVieja], hoy, [], memo);
+      assert.deepEqual(chips(conNuevoHoy, "check_in_manana"), [{ casita: "40", tone: "sage" }]);
+      assert.equal(seccion(conNuevoHoy, "ocupacion", "pendiente_guardar"), null);
+
+      // El 26 (día del check in) sin nuevo montaje: el del 21 tampoco cuenta como Check in de hoy.
+      const diaLlegadaSinNuevo = groupHoyCasitasConMemoReal([checkInViejo], manana, [], memo);
+      assert.equal(grupo(diaLlegadaSinNuevo, "check_in_hoy"), null);
+      assert.deepEqual(chipsSeccion(diaLlegadaSinNuevo, "ocupacion", "pendiente_guardar"), [
+        { casita: "40", tone: "amber" },
+      ]);
+
+      // El 26 con montaje hecho el 25 o el propio 26: SÍ aparece en Check in de hoy y En ocupación.
+      const diaLlegadaConVispera = groupHoyCasitasConMemoReal([checkInHoy, checkInViejo], manana, [], memo);
+      assert.deepEqual(chips(diaLlegadaConVispera, "check_in_hoy"), [{ casita: "40", tone: "sage" }]);
+      assert.deepEqual(chips(diaLlegadaConVispera, "ocupacion"), [{ casita: "40", tone: "sage" }]);
+
+      const checkInDia = revision({
+        id: "c40-manana",
+        casita: "40",
+        caja_fuerte: "Check in",
+        created_at: `${manana} 09:30`,
+      });
+      const diaLlegadaConPropio = groupHoyCasitasConMemoReal([checkInDia, checkInViejo], manana, [], memo);
+      assert.deepEqual(chips(diaLlegadaConPropio, "check_in_hoy"), [{ casita: "40", tone: "sage" }]);
+      assert.deepEqual(chips(diaLlegadaConPropio, "ocupacion"), [{ casita: "40", tone: "sage" }]);
+    },
+  },
+  {
+    name: "Check in anterior a una salida previa no cuenta para la nueva llegada aunque sea de hace 2 días",
+    run() {
+      const hoy = "2026-12-25";
+      const checkInEstadiaPrevia = revision({
+        id: "c18-prev",
+        casita: "18",
+        caja_fuerte: "Check in",
+        created_at: "2026-12-23 14:00",
+      });
+      const memo = [
+        memoFila({ casita: "18", tipo: "Today´s Departure", fecha_memo: "2026-12-24", llegada_fecha: "2026-12-23", salida_fecha: "2026-12-24" }),
+        memoFila({ casita: "18", tipo: "Today's Arrivals", fecha_memo: hoy, llegada_fecha: hoy, salida_fecha: "2026-12-28" }),
+      ];
+      const groups = groupHoyCasitasConMemoReal([checkInEstadiaPrevia], hoy, [], memo);
+      assert.equal(grupo(groups, "check_in_hoy"), null);
+      assert.deepEqual(chipsSeccion(groups, "ocupacion", "pendiente_guardar"), [
+        { casita: "18", tone: "amber" },
+      ]);
+    },
+  },
 ];
 
 let failed = 0;
