@@ -29,13 +29,20 @@ export function casitasSinRevision(
   rows: RevisionActivity[] | null,
   today: string,
   days = 7,
+  excluidas?: ReadonlySet<string> | null,
 ): string[] | null {
   if (rows === null || activityDay(today) !== today) return null;
   const reviewed = new Set(
     rows.filter((row) => isRevisionActivityInWindow(row, today, days))
       .map((row) => Number(casitaNumber(row.casita))),
   );
-  return CASITAS.filter((casita) => !reviewed.has(Number(casita)));
+  const excluded = excluidas?.size
+    ? new Set([...excluidas].map((casita) => Number(casitaNumber(casita))))
+    : null;
+  return CASITAS.filter((casita) => {
+    const number = Number(casita);
+    return !reviewed.has(number) && !excluded?.has(number);
+  });
 }
 
 export function applyRevisionActivityChange(
