@@ -350,6 +350,7 @@ export function groupHoyCasitas(
   llegadasHoy: ReadonlySet<string> | null = null,
   salidasHoy: ReadonlySet<string> | null = null,
   llegadasManana: ReadonlySet<string> | null = null,
+  salidasPrevias: ReadonlyMap<string, string> | null = null,
 ): HoyBoardGroup[] {
   const latestToday = latestTodayByCasita(rows, today);
   const ultimas = ultimaPorCasita(rows, upsells);
@@ -395,17 +396,31 @@ export function groupHoyCasitas(
   const saleHoy = (number: string) =>
     Boolean(salidasHoy?.has(number) || checkOutHoy.has(number));
 
+  const esDeEstadiaPrevia = (number: string, row: InicioRevisionRow) => {
+    const salidaPrevia = salidasPrevias?.get(number);
+    if (!salidaPrevia) return false;
+    const dia = revisionDay(row.created_at);
+    return dia !== "sin-fecha" && dia < salidaPrevia;
+  };
+
   const montarPorLlegada = (
     dest: HoyBoardChip[],
     setIngresos: ReadonlySet<string> | null,
+    {
+      minCheckInDay,
+      excluirEnCasa = false,
+    }: { minCheckInDay: string; excluirEnCasa?: boolean },
   ) => {
     if (!setIngresos) return;
     for (const number of setIngresos) {
       if (ocupadas.has(number) || saleHoy(number)) continue;
+      if (excluirEnCasa && enCasa?.has(number)) continue;
       const row = ultimas.get(number);
-      if (!row) continue;
+      if (!row || esDeEstadiaPrevia(number, row)) continue;
       const estado = hoyBoardGroup(row.caja_fuerte);
       if (estado === "check_in") {
+        const dia = revisionDay(row.created_at);
+        if (dia === "sin-fecha" || dia < minCheckInDay) continue;
         marcarMontaje(dest, row, isBackToBackStatus(row.caja_fuerte) ? "olive" : "sage");
       } else if (estado === "upsell") marcarMontaje(dest, row, "blue");
     }
@@ -419,17 +434,23 @@ export function groupHoyCasitas(
         ? new Set([...llegadas].filter((number) => !setManana.has(number)))
         : llegadas);
     llegadasDeHoy = setHoy;
-    montarPorLlegada(montajesHoy, setHoy);
-    montarPorLlegada(montajesManana, setManana);
+    montarPorLlegada(montajesHoy, setHoy, {
+      minCheckInDay: shiftIsoDay(today, -INICIO_RECENT_DAYS),
+    });
+    montarPorLlegada(montajesManana, setManana, {
+      minCheckInDay: today,
+      excluirEnCasa: true,
+    });
     for (const [number, row] of ultimas) {
-      if (ocupadas.has(number) || saleHoy(number)) continue;
+      if (ocupadas.has(number) || saleHoy(number) || esDeEstadiaPrevia(number, row)) continue;
       if (hoyBoardGroup(row.caja_fuerte) !== "upsell") continue;
+      if (enCasa?.has(number) && !setHoy.has(number)) continue;
       if (checkInHoy.has(number) || llegadas.has(number)) {
         marcarCheckIn(row, "blue");
       }
     }
     for (const [number, row] of ultimas) {
-      if (ocupadas.has(number) || saleHoy(number)) continue;
+      if (ocupadas.has(number) || saleHoy(number) || esDeEstadiaPrevia(number, row)) continue;
       if (hoyBoardGroup(row.caja_fuerte) !== "upsell") continue;
       if (conoceCasa && enCasa?.has(number)) continue;
       // Última caja fuerte Upsell y sin ocupación/llegada: vigente azul.
@@ -441,7 +462,12 @@ export function groupHoyCasitas(
       for (const [number, row] of ultimas) {
         if (ocupadas.has(number)) continue;
         if (inHouseDelDia.has(number)) continue;
-        if (hoyBoardGroup(row.caja_fuerte) === "upsell" && !saleHoy(number)) continue;
+        if (
+          hoyBoardGroup(row.caja_fuerte) === "upsell" &&
+          !saleHoy(number) &&
+          !esDeEstadiaPrevia(number, row)
+        )
+          continue;
         if (!esEstadoPendienteDeGuardar(row.caja_fuerte)) continue;
         pendienteRows.push(row);
         ocupadas.add(number);

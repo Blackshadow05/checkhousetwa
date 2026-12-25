@@ -5,6 +5,7 @@ import {
   casitasConSalidaHoy,
   casitasInHouseGuestsDelDia,
   estadiasEnCasa,
+  ultimasSalidasPrevias,
   type OperacionMemo,
 } from "@/lib/operaciones-memo";
 import {
@@ -33,6 +34,7 @@ export function groupHoyCasitasConMemo(
     casitasConLlegadaHoy(memoRows, today),
     casitasConSalidaHoy(memoRows, today),
     casitasConLlegadaManana(memoRows, today),
+    ultimasSalidasPrevias(memoRows, today),
   );
 }
 
