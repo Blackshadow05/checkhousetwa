@@ -36,6 +36,12 @@ export const CONSEJOS_FIJOS: Readonly<Record<string, ConsejoDiario>> = {
     categoria: "finanzas",
     consejo: "Planea cómo usar tu aguinaldo antes de recibirlo: una parte para deudas o ahorro y otra para disfrutar.",
   },
+  // Navidad 2026 (solo por hoy; no se agrega al catálogo general para que no aparezca otros días).
+  "2026-12-25": {
+    id: -20261225,
+    categoria: "celebracion",
+    consejo: "Lo mejor de la Navidad no está debajo del árbol, sino alrededor de la mesa. ¡Felices fiestas!",
+  },
 };
 
 export function consejoForDay(day: string, catalog: readonly ConsejoDiario[] = CONSEJOS_DIARIOS): ConsejoDiario {
